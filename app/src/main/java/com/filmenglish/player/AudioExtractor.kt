@@ -44,7 +44,7 @@ object AudioExtractor {
             val info = MediaCodec.BufferInfo()
             while (!done) {
                 if (cancelled()) throw CancellationException()
-                check(android.os.SystemClock.elapsedRealtime() - lastProgress < 30000) { "Ses çözücü zaman aşımı (paket: $packets, PCM bayt: $decodedBytes)" }
+                check(android.os.SystemClock.elapsedRealtime() - lastProgress < 120000) { "Ses çözücü zaman aşımı (paket: $packets, PCM bayt: $decodedBytes)" }
                 if (!end) {
                     val input = decoder.dequeueInputBuffer(10000)
                     if (input >= 0) {
@@ -87,7 +87,11 @@ object AudioExtractor {
                         }
                         if (used > 0) { consume(info.presentationTimeUs, out.copyOf(used)); total += used }
                         done = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                    } finally { decoder.releaseOutputBuffer(output, false) }
+                    } finally {
+                        decoder.releaseOutputBuffer(output, false)
+                        // Whisper inference in consume() is not decoder inactivity.
+                        lastProgress = android.os.SystemClock.elapsedRealtime()
+                    }
                 }
             }
             check(total > 0) { "Ses verisi alınamadı. Codec: ${format.getString(MediaFormat.KEY_MIME)}, paket: $packets, PCM bayt: $decodedBytes, ilk zaman: $firstTime µs" }
