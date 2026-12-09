@@ -32,13 +32,15 @@ object FullSubtitle {
         var blockIndex=0; var used=0; var startUs=0L
         val pcm=ShortArray(BLOCK)
         val pattern=Regex("(?m)^(\\d+) --> (\\d+) ms\\r?\\n")
+        var handle = 0L
         fun flush() {
             if(used==0)return
             if(cancelled())throw CancellationException()
             blockIndex++
             val endMs=startUs/1000+used*1000L/16000
             if(blockIndex>skip) {
-                val raw=WhisperBridge.nativeTranscribe(model.absolutePath,pcm.copyOf(used),4).toString(Charsets.UTF_8)
+                if(handle==0L) { handle=WhisperBridge.nativeOpen(model.absolutePath); check(handle!=0L){"Whisper modeli açılamadı"} }
+                val raw=WhisperBridge.nativeRun(handle,pcm.copyOf(used),4).toString(Charsets.UTF_8)
                 val matches=pattern.findAll(raw).toList()
                 for((i,m) in matches.withIndex()) {
                     val a=(startUs/1000+m.groupValues[1].toLong()).coerceIn(startUs/1000,endMs)
@@ -52,6 +54,7 @@ object FullSubtitle {
             used=0; progress(endMs,number)
             if(cancelled())throw CancellationException()
         }
+        try {
         AudioExtractor.decode(context,uri,Long.MAX_VALUE,cancelled) { timestamp, data ->
             var offset=0
             // A real timestamp discontinuity starts a fresh block rather than shifting later cues.
@@ -67,5 +70,8 @@ object FullSubtitle {
         check(number>0){"Konuşma bulunamadı"}
         write(target,srt.toString()); checkpoint.delete(); partial.delete()
         return target
+        } finally {
+            if(handle!=0L) WhisperBridge.nativeClose(handle)
+        }
     }
 }
