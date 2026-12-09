@@ -35,20 +35,27 @@ object AudioExtractor {
             var sum = 0.0
             var count = 0
             var total = 0L
+            var firstTime = Long.MIN_VALUE
+            var packets = 0L
+            var decodedBytes = 0L
+            var lastProgress = android.os.SystemClock.elapsedRealtime()
             var end = false
             var done = false
             val info = MediaCodec.BufferInfo()
             while (!done) {
                 if (cancelled()) throw CancellationException()
+                check(android.os.SystemClock.elapsedRealtime() - lastProgress < 30000) { "Ses çözücü zaman aşımı (paket: $packets, PCM bayt: $decodedBytes)" }
                 if (!end) {
                     val input = decoder.dequeueInputBuffer(10000)
                     if (input >= 0) {
                         val buffer = decoder.getInputBuffer(input)!!
                         buffer.clear()
                         val time = ex.sampleTime
-                        val n = if (time < 0 || time >= limitUs) -1 else ex.readSampleData(buffer, 0)
+                        if (firstTime == Long.MIN_VALUE && time != -1L) firstTime = time
+                        val relative = if (firstTime == Long.MIN_VALUE) 0L else (time - firstTime).coerceAtLeast(0L)
+                        val n = if (time == -1L || relative >= limitUs) -1 else ex.readSampleData(buffer, 0)
                         if (n < 0) { decoder.queueInputBuffer(input, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); end = true }
-                        else { decoder.queueInputBuffer(input, 0, n, time, 0); ex.advance() }
+                        else { decoder.queueInputBuffer(input, 0, n, relative, 0); packets++; ex.advance(); lastProgress = android.os.SystemClock.elapsedRealtime() }
                     }
                 }
                 val output = decoder.dequeueOutputBuffer(info, 10000)
@@ -61,6 +68,10 @@ object AudioExtractor {
                     phase = 0; sum = 0.0; count = 0
                 } else if (output >= 0) {
                     try {
+                        done = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                        lastProgress = android.os.SystemClock.elapsedRealtime()
+                        if (info.size == 0 || info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) continue
+                        decodedBytes += info.size
                         val b = decoder.getOutputBuffer(output)!!
                         b.position(info.offset); b.limit(info.offset + info.size)
                         val pcm = b.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
@@ -79,6 +90,7 @@ object AudioExtractor {
                     } finally { decoder.releaseOutputBuffer(output, false) }
                 }
             }
+            check(total > 0) { "Ses verisi alınamadı. Codec: ${format.getString(MediaFormat.KEY_MIME)}, paket: $packets, PCM bayt: $decodedBytes, ilk zaman: $firstTime µs" }
             return Result(total, language(index), total * 1000000 / 16000)
         } finally { try { codec?.stop() } catch (_: Exception) {} ; codec?.release(); ex.release() }
     }
