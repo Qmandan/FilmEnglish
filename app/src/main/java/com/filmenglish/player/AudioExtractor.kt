@@ -55,7 +55,7 @@ object AudioExtractor {
                         val relative = if (firstTime == Long.MIN_VALUE) 0L else (time - firstTime).coerceAtLeast(0L)
                         val n = if (time == -1L || relative >= limitUs) -1 else ex.readSampleData(buffer, 0)
                         if (n < 0) { decoder.queueInputBuffer(input, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); end = true }
-                        else { decoder.queueInputBuffer(input, 0, n, relative, 0); packets++; ex.advance(); lastProgress = android.os.SystemClock.elapsedRealtime() }
+                        else { decoder.queueInputBuffer(input, 0, n, time.coerceAtLeast(0L), 0); packets++; ex.advance(); lastProgress = android.os.SystemClock.elapsedRealtime() }
                     }
                 }
                 val output = decoder.dequeueOutputBuffer(info, 10000)
