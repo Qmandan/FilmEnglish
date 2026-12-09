@@ -27,6 +27,7 @@ object TurkishSubtitle {
             progress(result.size,cues.size)
             while(result.size<cues.size) {
                 if(cancelled()) throw CancellationException()
+                AiProtection.awaitSafe(context,cancelled,80+result.size*20/cues.size)
                 val group=mutableListOf(cues[result.size])
                 while(group.size<3 && result.size+group.size<cues.size) {
                     val last=group.last(); val next=cues[result.size+group.size]

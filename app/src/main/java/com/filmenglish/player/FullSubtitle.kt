@@ -56,8 +56,11 @@ object FullSubtitle {
             blockIndex++
             val endMs=startUs/1000+used*1000L/16000
             if(blockIndex>skip) {
+                AiProtection.awaitSafe(context,cancelled,if(duration>0) (endMs*80/duration).toInt() else 0)
+                val raw=if(AiProtection.silent(pcm,used)) "" else {
                 if(handle==0L) { handle=WhisperBridge.nativeOpen(model.absolutePath); check(handle!=0L){"Whisper modeli açılamadı"} }
-                val raw=WhisperBridge.nativeRun(handle,pcm.copyOf(used),4).toString(Charsets.UTF_8)
+                WhisperBridge.nativeRun(handle,pcm.copyOf(used),4).toString(Charsets.UTF_8)
+                }
                 val matches=pattern.findAll(raw).toList()
                 for((i,m) in matches.withIndex()) {
                     val a=(startUs/1000+m.groupValues[1].toLong()).coerceIn(startUs/1000,endMs)
