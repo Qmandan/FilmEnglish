@@ -25,11 +25,21 @@ object TurkishSubtitle {
             val result=ArrayList<MainActivity.Cue>()
             if(previous.size<=cues.size&&previous.indices.all{previous[it].start==cues[it].start&&previous[it].end==cues[it].end})result.addAll(previous)
             progress(result.size,cues.size)
-            for (cue in cues.drop(result.size)) {
+            while(result.size<cues.size) {
                 if(cancelled()) throw CancellationException()
-                val translated = Tasks.await(client.translate(cue.text), 60, TimeUnit.SECONDS)
-                check(translated.isNotBlank()) { "Boş çeviri: ${result.size+1}" }
-                result.add(cue.copy(text=translated))
+                val group=mutableListOf(cues[result.size])
+                while(group.size<3 && result.size+group.size<cues.size) {
+                    val last=group.last(); val next=cues[result.size+group.size]
+                    if(last.text.trim().lastOrNull() in listOf('.', '!', '?') || next.start-last.end !in 0L..700L || next.end-group.first().start>12000L) break
+                    group.add(next)
+                }
+                fun translate(text:String)=Tasks.await(client.translate(text),60,TimeUnit.SECONDS)
+                val separator=" ||| "
+                val parts=if(group.size>1) translate(group.joinToString(separator){it.text}).split("|||").map{it.trim()} else emptyList()
+                val translations=if(parts.size==group.size && parts.all{it.isNotBlank()}) parts else group.map{translate(it.text)}
+                check(translations.all{it.isNotBlank()}) { "Boş çeviri: ${result.size+1}" }
+                if(cancelled()) throw CancellationException()
+                group.zip(translations).forEach{(cue,translated)->result.add(cue.copy(text=translated))}
                 AiSrt.write(checkpoint,hash+"\n"+AiSrt.encode(result))
                 progress(result.size,cues.size)
             }

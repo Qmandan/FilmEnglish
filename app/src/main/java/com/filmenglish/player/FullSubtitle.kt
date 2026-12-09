@@ -10,6 +10,7 @@ import java.util.concurrent.CancellationException
 
 object FullSubtitle {
     private const val BLOCK = 480000
+    private const val OVERLAP = 32000
     private fun key(uri: Uri) = MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
     fun file(context: Context, uri: Uri) = File(File(context.filesDir,"ai_subtitles"), key(uri)+".en.srt")
     private fun stamp(ms: Long): String = String.format(Locale.US,"%02d:%02d:%02d,%03d",ms/3600000,ms/60000%60,ms/1000%60,ms%1000)
@@ -34,16 +35,23 @@ object FullSubtitle {
             write(channelFile,trackIndex.toString())
         }
         // Checkpoint contains the processed block count and SRT in one atomic transaction.
+        val version = File(target.path+".window-v2")
+        if(!version.isFile) {
+            for(f in listOf(partial,checkpoint)) for(suffix in listOf("", ".bak", ".new")) File(f.path+suffix).delete()
+            write(version,"2")
+        }
         val saved = if(checkpoint.exists()) AtomicFile(checkpoint).openRead().bufferedReader().use { it.readText() } else ""
         val skip = saved.substringBefore('\n').toIntOrNull() ?: 0
         val srt = StringBuilder(if(skip>0) saved.substringAfter('\n',"") else "")
-        var number = Regex("(?m)^\\d+\\r?$").findAll(srt).count()
+        var number = AiSrt.parse(srt.toString()).size
+        val cues = AiSrt.parse(srt.toString()).toMutableList()
         var blockIndex=0; var used=0; var startUs=0L
         val pcm=ShortArray(BLOCK)
         val pattern=Regex("(?m)^(\\d+) --> (\\d+) ms\\r?\\n")
         var handle = 0L
-        fun flush() {
-            if(used==0)return
+        var retained = 0
+        fun flush(keepOverlap: Boolean = false) {
+            if(used<=retained) { used=0; retained=0; return }
             if(cancelled())throw CancellationException()
             blockIndex++
             val endMs=startUs/1000+used*1000L/16000
@@ -55,12 +63,30 @@ object FullSubtitle {
                     val a=(startUs/1000+m.groupValues[1].toLong()).coerceIn(startUs/1000,endMs)
                     val b=(startUs/1000+m.groupValues[2].toLong()).coerceIn(a,endMs)
                     val text=raw.substring(m.range.last+1,matches.getOrNull(i+1)?.range?.first ?: raw.length).trim()
-                    if(b>a && text.isNotBlank()) { number++; srt.append(number).append('\n').append(stamp(a)).append(" --> ").append(stamp(b)).append('\n').append(text).append("\n\n") }
+                    if(b>a && text.isNotBlank()) {
+                        val last=cues.lastOrNull()
+                        if(last==null || a>=last.end) cues.add(MainActivity.Cue(a,b,text))
+                        else if(b>last.end) {
+                            val old=last.text.trim().split(Regex("\\s+"))
+                            val fresh=text.split(Regex("\\s+"))
+                            fun norm(v:String)=v.lowercase(Locale.ROOT).trim { !it.isLetterOrDigit() }
+                            val common=(minOf(old.size,fresh.size) downTo 1).firstOrNull { k -> old.takeLast(k).map{norm(it)}==fresh.take(k).map{norm(it)} && (k>=2 || (k==1 && norm(fresh.first()).length>=4)) } ?: 0
+                            if(common>0) cues[cues.lastIndex]=last.copy(end=b,text=(old+fresh.drop(common)).joinToString(" "))
+                            else cues.add(MainActivity.Cue(last.end,b,text))
+                        }
+                    }
                 }
+                number=cues.size
+                srt.clear(); srt.append(AiSrt.encode(cues))
                 write(checkpoint,"$blockIndex\n$srt")
                 write(partial,srt.toString())
             }
-            used=0; progress(endMs,number)
+            if(keepOverlap && used==BLOCK) {
+                pcm.copyInto(pcm,0,BLOCK-OVERLAP,BLOCK)
+                startUs+=(BLOCK-OVERLAP)*1000000L/16000
+                used=OVERLAP; retained=OVERLAP
+            } else { used=0; retained=0 }
+            progress(endMs,number)
             if(cancelled())throw CancellationException()
         }
         try {
@@ -72,7 +98,7 @@ object FullSubtitle {
                 if(used==0)startUs=(timestamp+offset*1000000L/16000).coerceAtLeast(0)
                 val n=minOf(BLOCK-used,data.size-offset)
                 data.copyInto(pcm,used,offset,offset+n); used+=n; offset+=n
-                if(used==BLOCK)flush()
+                if(used==BLOCK)flush(true)
             }
         }
         flush()
