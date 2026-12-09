@@ -10,9 +10,25 @@ import java.util.concurrent.CancellationException
 
 object AudioExtractor {
     data class Result(val samples: Long, val language: String, val durationUs: Long)
+    data class AudioTrack(val index: Int, val language: String, val mime: String, val channels: Int) {
+        val english get() = language == "eng" || language == "en" || language.startsWith("en-") || language.startsWith("en_")
+        val unknown get() = language in listOf("und", "", "unknown")
+        fun label() = "Ses kanalı ${index + 1} • ${if(english) "İngilizce" else if(language in listOf("tr","tur","tr-tr")) "Türkçe" else if(unknown) "Dil belirtilmemiş" else language} • $mime • $channels kanal"
+    }
+    fun audioTracks(context: Context, uri: Uri): List<AudioTrack> {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(context, uri, null)
+            return (0 until ex.trackCount).mapNotNull { i ->
+                val f = ex.getTrackFormat(i)
+                val mime = f.getString(MediaFormat.KEY_MIME) ?: ""
+                if(!mime.startsWith("audio/")) null else AudioTrack(i, f.getString(MediaFormat.KEY_LANGUAGE)?.trim()?.lowercase(java.util.Locale.ROOT) ?: "und", mime, if(f.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 0)
+            }
+        } finally { ex.release() }
+    }
     // Streams bounded PCM blocks; timestamps are the source media timestamps.
     fun decode(context: Context, uri: Uri, limitUs: Long = Long.MAX_VALUE,
-               cancelled: () -> Boolean, consume: (Long, ShortArray) -> Unit): Result {
+               cancelled: () -> Boolean, trackIndex: Int? = null, consume: (Long, ShortArray) -> Unit): Result {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -20,7 +36,7 @@ object AudioExtractor {
             val tracks = (0 until ex.trackCount).filter { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
             require(tracks.isNotEmpty()) { "Ses kanalı bulunamadı" }
             fun language(i: Int) = ex.getTrackFormat(i).getString(MediaFormat.KEY_LANGUAGE)?.lowercase() ?: "und"
-            val index = tracks.firstOrNull { language(it) in listOf("en", "eng", "en-us", "en-gb") }
+            val index = trackIndex?.also { require(it in tracks) { "Seçilen ses kanalı bulunamadı" } } ?: tracks.firstOrNull { language(it) in listOf("en", "eng", "en-us", "en-gb") }
                 ?: tracks.singleOrNull()?.takeIf { language(it) == "und" }
                 ?: error("İngilizce ses kanalı etiketlenmemiş; otomatik seçim güvenli değil")
             val format = ex.getTrackFormat(index)

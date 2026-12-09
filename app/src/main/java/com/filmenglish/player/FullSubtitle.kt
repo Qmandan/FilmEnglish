@@ -20,10 +20,19 @@ object FullSubtitle {
         try { out.write(value.toByteArray(Charsets.UTF_8)); atomic.finishWrite(out) }
         catch (e: Exception) { atomic.failWrite(out); throw e }
     }
-    fun run(context: Context, uri: Uri, model: File, duration: Long, cancelled: () -> Boolean, progress: (Long,Int)->Unit): File {
+    fun run(context: Context, uri: Uri, model: File, duration: Long, cancelled: () -> Boolean, trackIndex: Int? = null, progress: (Long,Int)->Unit): File {
         val target = file(context,uri)
         val partial = File(target.path+".partial")
         val checkpoint = File(target.path+".checkpoint")
+        val channelFile = File(target.path+".audio-track")
+        val previous = if(channelFile.isFile) channelFile.readText().toIntOrNull() else null
+        if(trackIndex != null) {
+            // Old checkpoints have no channel identity: restart rather than mix languages.
+            if(previous != trackIndex) {
+                for(f in listOf(partial,checkpoint)) for(suffix in listOf("", ".bak", ".new")) File(f.path+suffix).delete()
+            }
+            write(channelFile,trackIndex.toString())
+        }
         // Checkpoint contains the processed block count and SRT in one atomic transaction.
         val saved = if(checkpoint.exists()) AtomicFile(checkpoint).openRead().bufferedReader().use { it.readText() } else ""
         val skip = saved.substringBefore('\n').toIntOrNull() ?: 0
@@ -55,7 +64,7 @@ object FullSubtitle {
             if(cancelled())throw CancellationException()
         }
         try {
-        AudioExtractor.decode(context,uri,Long.MAX_VALUE,cancelled) { timestamp, data ->
+        AudioExtractor.decode(context,uri,Long.MAX_VALUE,cancelled,trackIndex) { timestamp, data ->
             var offset=0
             // A real timestamp discontinuity starts a fresh block rather than shifting later cues.
             if(used>0 && kotlin.math.abs(timestamp-(startUs+used*1000000L/16000))>250000) flush()

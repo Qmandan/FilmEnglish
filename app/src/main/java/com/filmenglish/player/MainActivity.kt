@@ -111,13 +111,13 @@ class MainActivity : Activity() {
   menuDialog("AI Altyazı • EN: ${if(en!=null)"Hazır" else "Eksik"} • TR: ${if(tr!=null)"Hazır" else "Eksik"}",labels,actions)
  }
  private fun clearAi(u:Uri){
-  val old=selected.map{tracks.getOrNull(it)?.label};for(i in 0..1){val f=aiFile(u,i);for(suffix in listOf("",".partial",".checkpoint",".bak",".new")){java.io.File(f.path+suffix).delete()}}
+  val old=selected.map{tracks.getOrNull(it)?.label};for(i in 0..1){val f=aiFile(u,i);for(suffix in listOf("",".partial",".checkpoint",".audio-track",".bak",".new")){java.io.File(f.path+suffix).delete()}}
   tracks=tracks.filter{it.label!=aiLabel(0)&&it.label!=aiLabel(1)}
   for(i in 0..1){selected[i]=tracks.indexOfFirst{it.label==old[i]};if(selected[i]<0)selected[i]=tracks.indexOfFirst{it.label.startsWith(if(i==0)"İngilizce" else "Türkçe")};filmKey("sub$i")?.let{prefs.edit().putString(it,tracks.getOrNull(selected[i])?.label?:"OFF").apply()}}
   stopLearning();loop=false;loopCue=null;lastCue=null;lastTexts=arrayOf("","");Toast.makeText(this,"AI altyazıları silindi",0).show()
  }
  private fun exportAi(i:Int){val t=sourceTrack(i)?:return;exportText=AiSrt.encode(t.cues);startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/x-subrip";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,(fileTitle.text.toString().substringBeforeLast('.')+if(i==0)".en.srt" else ".tr.srt"))},9)}
- private fun runAi(wantEn:Boolean,wantTr:Boolean){
+ private fun runAi(wantEn:Boolean,wantTr:Boolean, audioIndex:Int?=null){
   if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),93)}
   val u=uri?:return;if(AiWorkService.busy||fullAiCancel!=null||aiScanning)return
   val en=sourceTrack(0);val tr=sourceTrack(1)
@@ -125,6 +125,16 @@ class MainActivity : Activity() {
   if(!needEn&&!needTr){for(i in 0..1){if((i==0&&wantEn)||(i==1&&wantTr)){val t=sourceTrack(i)?:continue;selected[i]=tracks.indexOf(t);filmKey("sub$i")?.let{prefs.edit().putString(it,t.label).apply()}}};Toast.makeText(this,"Mevcut altyazılar hazır",0).show();return}
   val model=ModelDownloader.modelFile(this);if(needEn&&!model.isFile){ModelDownloader.show(this);return}
   val duration=player.duration;if(needEn&&duration<=0){Toast.makeText(this,"Film süresi henüz hazır değil",0).show();return}
+  if(needEn && audioIndex==null){
+   val audio=try{AudioExtractor.audioTracks(this,u)}catch(e:Exception){Toast.makeText(this,"Ses kanalları okunamadı: ${e.message}",Toast.LENGTH_LONG).show();return}
+   if(audio.isEmpty()){Toast.makeText(this,"Ses kanalı bulunamadı",Toast.LENGTH_LONG).show();return}
+   val english=audio.filter{it.english}
+   if(english.size==1){runAi(wantEn,wantTr,english.first().index);return}
+   val choices=if(english.isNotEmpty()) english else audio.filter{it.unknown}
+   if(choices.isEmpty()){AlertDialog.Builder(this).setTitle("İngilizce ses bulunamadı").setMessage("Bu filmde İngilizce olarak etiketlenmiş veya dili belirtilmemiş ses kanalı yok.").setPositiveButton("Tamam",null).show();return}
+   val genAtChoice=generation
+   AlertDialog.Builder(this).setTitle(if(english.isEmpty()) "İngilizce ses kanalını seç" else "İngilizce ses seçenekleri").setItems(choices.map{it.label()}.toTypedArray()){_,i->if(generation==genAtChoice && uri==u)runAi(wantEn,wantTr,choices[i].index)}.setNegativeButton("Vazgeç",null).show();return
+  }
   val gen=generation;stopLearning();player.pause();val cancel=java.util.concurrent.atomic.AtomicBoolean(false);fullAiCancel=cancel
   val label=text("Hazırlanıyor…",16f).apply{setPadding(dp(16),dp(12),dp(16),dp(12))};val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100}
   val layout=LinearLayout(this).apply{orientation=1;addView(label);addView(bar)}
@@ -134,7 +144,7 @@ class MainActivity : Activity() {
   try { AiWorkService.launch(applicationContext,cancel){
    var english=en?.cues.orEmpty();var generatedEn:List<Cue>?=null;var generatedTr:List<Cue>?=null
    val message=try{
-    if(needEn){val started=SystemClock.elapsedRealtime();val f=FullSubtitle.run(applicationContext,u,model,duration,{cancel.get()}){ms,count->val p=(ms*100/duration).toInt().coerceIn(0,99);val eta=if(ms>0)(duration-ms).coerceAtLeast(0)*(SystemClock.elapsedRealtime()-started)/ms/1000 else 0;update(if(needTr)p*80/100 else p,"İngilizce • %$p • $count altyazı\nTahmini kalan: ${eta/60} dk ${eta%60} sn")};english=AiSrt.read(f);check(english.isNotEmpty()){ "İngilizce SRT boş" };generatedEn=english}
+    if(needEn){val started=SystemClock.elapsedRealtime();val f=FullSubtitle.run(applicationContext,u,model,duration,{cancel.get()},audioIndex){ms,count->val p=(ms*100/duration).toInt().coerceIn(0,99);val eta=if(ms>0)(duration-ms).coerceAtLeast(0)*(SystemClock.elapsedRealtime()-started)/ms/1000 else 0;update(if(needTr)p*80/100 else p,"İngilizce • %$p • $count altyazı\nTahmini kalan: ${eta/60} dk ${eta%60} sn")};english=AiSrt.read(f);check(english.isNotEmpty()){ "İngilizce SRT boş" };generatedEn=english}
     if(cancel.get())throw java.util.concurrent.CancellationException()
     if(needTr){update(if(needEn)80 else 0,"Türkçe model hazırlanıyor…");generatedTr=TurkishSubtitle.run(applicationContext,u,english,{cancel.get()}){n,total->val p=n*100/total;update(if(needEn)80+p/5 else p,"Türkçe • $n / $total • %$p")}}
     "Altyazılar hazır."
