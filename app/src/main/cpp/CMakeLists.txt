@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(filmenglish_whisper LANGUAGES C CXX)
+# Keep the APK debug-signed, but optimize native inference even in Debug.
+# Directory options are inherited by FetchContent's whisper/ggml targets.
+add_compile_options(
+    "$<$<CONFIG:Debug>:-O3>"
+    "$<$<CONFIG:Debug>:-DNDEBUG>"
+)
 include(FetchContent)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
