@@ -102,7 +102,7 @@ class MainActivity : Activity() {
  }
  fun aiManager(){
   val u=uri?:return
-  if(fullAiCancel!=null||aiScanning){Toast.makeText(this,"Altyazı işlemi sürüyor",0).show();return}
+  if(AiWorkService.busy||fullAiCancel!=null||aiScanning){Toast.makeText(this,"Altyazı işlemi sürüyor",0).show();return}
   val en=sourceTrack(0);val tr=sourceTrack(1)
   val labels=mutableListOf("Eksik altyazıları oluştur (EN + TR)","Sadece İngilizce oluştur / aç","Sadece Türkçe oluştur / aç","AI modelini yönet")
   val actions=mutableListOf<()->Unit>({runAi(true,true)},{runAi(true,false)},{runAi(false,true)},{ModelDownloader.show(this)})
@@ -118,7 +118,8 @@ class MainActivity : Activity() {
  }
  private fun exportAi(i:Int){val t=sourceTrack(i)?:return;exportText=AiSrt.encode(t.cues);startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/x-subrip";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,(fileTitle.text.toString().substringBeforeLast('.')+if(i==0)".en.srt" else ".tr.srt"))},9)}
  private fun runAi(wantEn:Boolean,wantTr:Boolean){
-  val u=uri?:return;if(fullAiCancel!=null||aiScanning)return
+  if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),93)}
+  val u=uri?:return;if(AiWorkService.busy||fullAiCancel!=null||aiScanning)return
   val en=sourceTrack(0);val tr=sourceTrack(1)
   val needTr=wantTr&&tr==null;val needEn=(wantEn||needTr)&&en==null
   if(!needEn&&!needTr){for(i in 0..1){if((i==0&&wantEn)||(i==1&&wantTr)){val t=sourceTrack(i)?:continue;selected[i]=tracks.indexOf(t);filmKey("sub$i")?.let{prefs.edit().putString(it,t.label).apply()}}};Toast.makeText(this,"Mevcut altyazılar hazır",0).show();return}
@@ -128,9 +129,9 @@ class MainActivity : Activity() {
   val label=text("Hazırlanıyor…",16f).apply{setPadding(dp(16),dp(12),dp(16),dp(12))};val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100}
   val layout=LinearLayout(this).apply{orientation=1;addView(label);addView(bar)}
   val d=AlertDialog.Builder(this).setTitle("AI Altyazı").setView(layout).setCancelable(false).setNegativeButton("Durdur",null).create();d.show();d.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener{cancel.set(true);it.isEnabled=false;label.text="Mevcut işlem bitince duracak…"}
-  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-  fun update(p:Int,msg:String){runOnUiThread{if(!isDestroyed&&!cancel.get()){bar.progress=p.coerceIn(0,100);label.text=msg}}}
-  thread{
+  window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+  fun update(p:Int,msg:String){AiWorkService.progress(p,msg);runOnUiThread{if(!isDestroyed&&!cancel.get()){bar.progress=p.coerceIn(0,100);label.text=msg}}}
+  try { AiWorkService.launch(applicationContext,cancel){
    var english=en?.cues.orEmpty();var generatedEn:List<Cue>?=null;var generatedTr:List<Cue>?=null
    val message=try{
     if(needEn){val started=SystemClock.elapsedRealtime();val f=FullSubtitle.run(applicationContext,u,model,duration,{cancel.get()}){ms,count->val p=(ms*100/duration).toInt().coerceIn(0,99);val eta=if(ms>0)(duration-ms).coerceAtLeast(0)*(SystemClock.elapsedRealtime()-started)/ms/1000 else 0;update(if(needTr)p*80/100 else p,"İngilizce • %$p • $count altyazı\nTahmini kalan: ${eta/60} dk ${eta%60} sn")};english=AiSrt.read(f);check(english.isNotEmpty()){ "İngilizce SRT boş" };generatedEn=english}
@@ -138,8 +139,9 @@ class MainActivity : Activity() {
     if(needTr){update(if(needEn)80 else 0,"Türkçe model hazırlanıyor…");generatedTr=TurkishSubtitle.run(applicationContext,u,english,{cancel.get()}){n,total->val p=n*100/total;update(if(needEn)80+p/5 else p,"Türkçe • $n / $total • %$p")}}
     "Altyazılar hazır."
    }catch(e:Exception){if(cancel.get())"Durduruldu. Kaydedilen bölümler korunuyor." else "AI hatası: ${e.message}"}catch(e:LinkageError){"Whisper bağlantı hatası: ${e.message}"}
-   runOnUiThread{fullAiCancel=null;if(!isDestroyed&&!isFinishing){d.dismiss();if(gen==generation){generatedEn?.let{activateAi(0,it)};generatedTr?.let{activateAi(1,it)};if(wantEn&&generatedEn==null&&en!=null)selected[0]=tracks.indexOf(en);if(wantTr&&generatedTr==null&&tr!=null)selected[1]=tracks.indexOf(tr)};AlertDialog.Builder(this).setTitle("AI Altyazı").setMessage(message).setPositiveButton("Tamam",null).show()}}
-  }
+   AiWorkService.complete(message)
+   runOnUiThread{fullAiCancel=null;if(!isDestroyed)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(!isDestroyed&&!isFinishing){d.dismiss();if(gen==generation){generatedEn?.let{activateAi(0,it)};generatedTr?.let{activateAi(1,it)};if(wantEn&&generatedEn==null&&en!=null)selected[0]=tracks.indexOf(en);if(wantTr&&generatedTr==null&&tr!=null)selected[1]=tracks.indexOf(tr)};AlertDialog.Builder(this).setTitle("AI Altyazı").setMessage(message).setPositiveButton("Tamam",null).show()}}
+  } } catch(e:Exception){fullAiCancel=null;window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);d.dismiss();Toast.makeText(this,"AI servisi: ${e.message}",Toast.LENGTH_LONG).show()}
  }
  fun advancedMenu(){val labels=mutableListOf("Oynatıcı ayarları","Altyazı görünümü","Altyazı geçmişi");val actions=mutableListOf<()->Unit>({settingsDialog()},{appearance()},{history()});extraMenu(labels,actions);labels.add("AI Altyazı Yöneticisi");actions.add{aiManager()};menuDialog("Film English • Menü",labels,actions)}
  fun extraMenu(labels:MutableList<String>,actions:MutableList<()->Unit>){labels.add("Akıllı öğrenme");actions.add{learningDialog()};labels.add("Shadowing ayarları");actions.add{shadowSettings()};labels.add("Harici SRT");actions.add{pickSrt()};labels.add("A–B tekrar");actions.add{abDialog()};labels.add("Çalışma istatistikleri");actions.add{statsDialog()}}
@@ -196,5 +198,5 @@ class MainActivity : Activity() {
  var foreground=true
  override fun onResume(){super.onResume();foreground=true}
  override fun onPause(){foreground=false;stopLearning();super.onPause();saveFilm();player.pause()}
- override fun onDestroy(){fullAiCancel?.set(true);handler.removeCallbacks(tick);handler.removeCallbacks(hideTask);player.release();super.onDestroy()}
+ override fun onDestroy(){handler.removeCallbacks(tick);handler.removeCallbacks(hideTask);player.release();super.onDestroy()}
 }
