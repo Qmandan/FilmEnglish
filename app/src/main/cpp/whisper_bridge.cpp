@@ -4,3 +4,39 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_filmenglish_player_WhisperBridge_nativeSystemInfo(JNIEnv* env, jobject) {
     return env->NewStringUTF(whisper_print_system_info());
 }
+
+#include <algorithm>
+#include <memory>
+#include <sstream>
+#include <vector>
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_filmenglish_player_WhisperBridge_nativeTranscribe(JNIEnv* env, jobject, jstring path, jshortArray pcm, jint threads) {
+    auto fail = [&](const char* message) -> jbyteArray {
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), message); return nullptr;
+    };
+    try {
+        const char* raw = env->GetStringUTFChars(path, nullptr);
+        if (!raw) return nullptr;
+        std::string model(raw); env->ReleaseStringUTFChars(path, raw);
+        auto cp = whisper_context_default_params(); cp.use_gpu = false;
+        std::unique_ptr<whisper_context, decltype(&whisper_free)> ctx(whisper_init_from_file_with_params(model.c_str(), cp), whisper_free);
+        if (!ctx) return fail("Whisper model could not be loaded");
+        const jsize n = env->GetArrayLength(pcm);
+        if (n <= 0 || n > 500000) return fail("Invalid test audio length");
+        std::vector<jshort> input(n); env->GetShortArrayRegion(pcm, 0, n, input.data());
+        if (env->ExceptionCheck()) return nullptr;
+        std::vector<float> audio(n);
+        for (int i=0;i<n;++i) audio[i]=input[i]/32768.0f;
+        auto params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+        params.language = "en"; params.translate = false; params.n_threads = std::max(1, std::min(4, (int)threads));
+        params.print_progress = false; params.print_realtime = false; params.print_timestamps = false; params.print_special = false;
+        if (whisper_full(ctx.get(), params, audio.data(), n) != 0) return fail("Whisper transcription failed");
+        std::ostringstream result;
+        for (int i=0;i<whisper_full_n_segments(ctx.get());++i) {
+            result << whisper_full_get_segment_t0(ctx.get(),i)*10 << " --> " << whisper_full_get_segment_t1(ctx.get(),i)*10 << " ms\n" << whisper_full_get_segment_text(ctx.get(),i) << "\n\n";
+        }
+        auto s=result.str(); auto bytes=env->NewByteArray((jsize)s.size());
+        if(bytes) env->SetByteArrayRegion(bytes,0,(jsize)s.size(),reinterpret_cast<const jbyte*>(s.data()));
+        return bytes;
+    } catch (...) { return fail("Native Whisper error"); }
+}
