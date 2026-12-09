@@ -28,7 +28,7 @@ Java_com_filmenglish_player_WhisperBridge_nativeTranscribe(JNIEnv* env, jobject,
         std::vector<float> audio(n);
         for (int i=0;i<n;++i) audio[i]=input[i]/32768.0f;
         auto params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
-        params.language = "en"; params.translate = false; params.n_threads = std::max(1, std::min(4, (int)threads));
+        params.language = "en"; params.translate = false; params.n_threads = std::max(1, std::min(8, (int)threads));
         params.print_progress = false; params.print_realtime = false; params.print_timestamps = false; params.print_special = false;
         if (whisper_full(ctx.get(), params, audio.data(), n) != 0) return fail("Whisper transcription failed");
         std::ostringstream result;
