@@ -1,0 +1,85 @@
+package com.filmenglish.player
+
+import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
+import java.nio.ByteOrder
+import java.util.concurrent.CancellationException
+
+object AudioExtractor {
+    data class Result(val samples: Long, val language: String, val durationUs: Long)
+    // Streams bounded PCM blocks; timestamps are the source media timestamps.
+    fun decode(context: Context, uri: Uri, limitUs: Long = Long.MAX_VALUE,
+               cancelled: () -> Boolean, consume: (Long, ShortArray) -> Unit): Result {
+        val ex = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            ex.setDataSource(context, uri, null)
+            val tracks = (0 until ex.trackCount).filter { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+            require(tracks.isNotEmpty()) { "Ses kanalı bulunamadı" }
+            fun language(i: Int) = ex.getTrackFormat(i).getString(MediaFormat.KEY_LANGUAGE)?.lowercase() ?: "und"
+            val index = tracks.firstOrNull { language(it) in listOf("en", "eng", "en-us", "en-gb") }
+                ?: tracks.singleOrNull()?.takeIf { language(it) == "und" }
+                ?: error("İngilizce ses kanalı etiketlenmemiş; otomatik seçim güvenli değil")
+            val format = ex.getTrackFormat(index)
+            ex.selectTrack(index)
+            val decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+            codec = decoder
+            decoder.configure(format, null, null, 0)
+            decoder.start()
+            var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var phase = 0L
+            var sum = 0.0
+            var count = 0
+            var total = 0L
+            var end = false
+            var done = false
+            val info = MediaCodec.BufferInfo()
+            while (!done) {
+                if (cancelled()) throw CancellationException()
+                if (!end) {
+                    val input = decoder.dequeueInputBuffer(10000)
+                    if (input >= 0) {
+                        val buffer = decoder.getInputBuffer(input)!!
+                        buffer.clear()
+                        val time = ex.sampleTime
+                        val n = if (time < 0 || time >= limitUs) -1 else ex.readSampleData(buffer, 0)
+                        if (n < 0) { decoder.queueInputBuffer(input, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); end = true }
+                        else { decoder.queueInputBuffer(input, 0, n, time, 0); ex.advance() }
+                    }
+                }
+                val output = decoder.dequeueOutputBuffer(info, 10000)
+                if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val f = decoder.outputFormat
+                    rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    require(!f.containsKey("pcm-encoding") || f.getInteger("pcm-encoding") == 2) { "PCM16 dışındaki ses biçimi desteklenmiyor" }
+                    require(rate >= 16000 && channels > 0) { "Desteklenmeyen ses biçimi" }
+                    phase = 0; sum = 0.0; count = 0
+                } else if (output >= 0) {
+                    try {
+                        val b = decoder.getOutputBuffer(output)!!
+                        b.position(info.offset); b.limit(info.offset + info.size)
+                        val pcm = b.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                        val frames = pcm.remaining() / channels
+                        val out = ShortArray((frames.toLong() * 16000 / rate + 2).toInt())
+                        var used = 0
+                        repeat(frames) {
+                            var mono = 0.0
+                            repeat(channels) { mono += pcm.get().toDouble() }
+                            sum += mono / channels; count++
+                            phase += 16000
+                            if (phase >= rate) { out[used++] = (sum / count).toInt().coerceIn(-32768,32767).toShort(); phase -= rate; sum = 0.0; count = 0 }
+                        }
+                        if (used > 0) { consume(info.presentationTimeUs, out.copyOf(used)); total += used }
+                        done = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    } finally { decoder.releaseOutputBuffer(output, false) }
+                }
+            }
+            return Result(total, language(index), total * 1000000 / 16000)
+        } finally { try { codec?.stop() } catch (_: Exception) {} ; codec?.release(); ex.release() }
+    }
+}
