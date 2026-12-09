@@ -80,80 +80,68 @@ class MainActivity : Activity() {
  fun learningButton(label:String,action:()->Unit)=button(label,action).apply{textSize=13f;setTextColor(0xff102b22.toInt());background=android.graphics.drawable.GradientDrawable().apply{setColor(0xffa5ebcd.toInt());cornerRadius=dp(14).toFloat()}}
  fun scrollContent(content:View)=ScrollView(this).apply{if(content is LinearLayout){for(i in 0 until content.childCount){val v=content.getChildAt(i);if(v is Button){v.layoutParams=LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(6);bottomMargin=dp(6)}}}};isFillViewport=false;addView(content);setPadding(dp(16),dp(8),dp(16),dp(8))}
  fun menuDialog(title:String,labels:List<String>,actions:List<()->Unit>){handler.removeCallbacks(hideTask);val l=LinearLayout(this).apply{orientation=1};val d=AlertDialog.Builder(this,AlertDialog.THEME_DEVICE_DEFAULT_DARK).setTitle(title).setView(scrollContent(l)).setNegativeButton("Kapat",null).create();labels.forEachIndexed{i,label->l.addView(button(label){d.dismiss();actions[i]()}.apply{textSize=16f;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(16),0,dp(12),0)},LinearLayout.LayoutParams(-1,dp(52)).apply{bottomMargin=dp(6)})};d.show()}
- fun aiAudioTest(){val u=uri?:run{Toast.makeText(this,"Önce film seç",0).show();return};val cancel=java.util.concurrent.atomic.AtomicBoolean(false);val resume=player.isPlaying;player.pause();val gen=generation;val d=AlertDialog.Builder(this).setTitle("AI ses testi").setMessage("İlk 30 saniye çözümleniyor…").setCancelable(false).setNegativeButton("İptal",null).create();d.show();d.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener{cancel.set(true);it.isEnabled=false};thread{val message=try{val r=AudioExtractor.decode(applicationContext,u,30_000_000L,{cancel.get()}){_,_->};"Ses: ${r.language}\nPCM16 • Mono • 16000 Hz\nÖrnek: ${r.samples}\nSüre: ${r.durationUs/1000000.0} sn"}catch(e:Exception){if(cancel.get())"İptal edildi" else "Ses testi hatası: ${e.message}"};runOnUiThread{if(!isFinishing&&!isDestroyed){d.dismiss();if(gen==generation&&resume)player.play();AlertDialog.Builder(this).setTitle("AI ses testi sonucu").setMessage(message).setPositiveButton("Tamam",null).show()}}}}
- fun aiWhisperTest(){
-  val u=uri?:run{Toast.makeText(this,"Önce film seç",0).show();return}
-  val model=ModelDownloader.modelFile(this)
-  if(!model.isFile){ModelDownloader.show(this);return}
-  val resume=player.isPlaying; player.pause(); val gen=generation
-  val d=AlertDialog.Builder(this).setTitle("AI İngilizce testi").setMessage("İlk 30 saniye hazırlanıyor…").setCancelable(false).create()
-  d.show()
-  thread {
-   val started=android.os.SystemClock.elapsedRealtime()
-   val message=try {
-    val pcm=ShortArray(480000); var used=0
-    AudioExtractor.decode(applicationContext,u,30_000_000L,{false}){_,block->val n=minOf(block.size,pcm.size-used);if(n>0){block.copyInto(pcm,used,0,n);used+=n}}
-    check(used>0){"Ses verisi yok"}
-    runOnUiThread{if(!isFinishing&&!isDestroyed)d.setMessage("Whisper Small.en çalışıyor… İlk test uzun sürebilir.")}
-    val output=WhisperBridge.nativeTranscribe(model.absolutePath,pcm.copyOf(used),Runtime.getRuntime().availableProcessors().coerceIn(1,4)).toString(Charsets.UTF_8)
-    val seconds=(android.os.SystemClock.elapsedRealtime()-started)/1000.0
-    "İşlem: $seconds sn\n\n"+output.ifBlank{"Konuşma bulunamadı. Konuşma içeren başka bir film deneyin."}
-   }catch(e:Exception){"AI hatası: ${e.message}"}catch(e:LinkageError){"Whisper bağlantı hatası: ${e.message}"}
-   runOnUiThread{if(!isFinishing&&!isDestroyed){d.dismiss();if(gen==generation&&resume)player.play();AlertDialog.Builder(this).setTitle("AI İngilizce test sonucu").setMessage(message).setPositiveButton("Tamam",null).show()}}
-  }
- }
-
  private var fullAiCancel: java.util.concurrent.atomic.AtomicBoolean? = null
- fun aiFullFilm(){
+ private var aiScanning=false
+ private var exportText:String?=null
+ private fun aiFile(u:Uri,i:Int)=if(i==0)FullSubtitle.file(this,u) else TurkishSubtitle.file(this,u)
+ private fun aiLabel(i:Int)=if(i==0)"İngilizce AI" else "Türkçe AI"
+ private fun savedAi(u:Uri):List<Track> = (0..1).mapNotNull { i ->
+  val cues=runCatching{AiSrt.read(aiFile(u,i))}.getOrDefault(emptyList())
+  if(cues.isEmpty())null else Track(aiLabel(i),cues)
+ }
+ private fun sourceTrack(i:Int):Track? {
+  val prefix=if(i==0)"İngilizce" else "Türkçe"
+  return tracks.getOrNull(selected[i])?.takeIf{it.cues.isNotEmpty() && (it.label.startsWith(prefix)||it.label.startsWith("SRT "))}
+   ?:tracks.filter{it.label.startsWith(prefix)&&it.cues.isNotEmpty()}.maxByOrNull{it.cues.size}
+ }
+ private fun activateAi(i:Int,cues:List<Cue>){
+  val label=aiLabel(i); val old=tracks.indexOfFirst{it.label==label}
+  if(old>=0){tracks=tracks.toMutableList().apply{set(old,Track(label,cues))};selected[i]=old}
+  else {tracks=tracks+Track(label,cues);selected[i]=tracks.lastIndex}
+  filmKey("sub$i")?.let{prefs.edit().putString(it,label).apply()}
+ }
+ fun aiManager(){
   val u=uri?:return
-  if(fullAiCancel!=null)return
-  val model=ModelDownloader.modelFile(this)
-  if(!model.isFile){ModelDownloader.show(this);return}
-  val existing=FullSubtitle.file(this,u)
-  if(existing.isFile){importSrt(Uri.fromFile(existing));return}
-  val duration=player.duration
-  if(duration<=0){Toast.makeText(this,"Film süresi henüz hazır değil",0).show();return}
-  stopLearning();player.pause();val gen=generation
-  val cancel=java.util.concurrent.atomic.AtomicBoolean(false);fullAiCancel=cancel
-  val label=TextView(this).apply{text="Ses hazırlanıyor…";setPadding(dp(16),dp(12),dp(16),dp(12))}
-  val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100}
+  if(fullAiCancel!=null||aiScanning){Toast.makeText(this,"Altyazı işlemi sürüyor",0).show();return}
+  val en=sourceTrack(0);val tr=sourceTrack(1)
+  val labels=mutableListOf("Eksik altyazıları oluştur (EN + TR)","Sadece İngilizce oluştur / aç","Sadece Türkçe oluştur / aç","AI modelini yönet")
+  val actions=mutableListOf<()->Unit>({runAi(true,true)},{runAi(true,false)},{runAi(false,true)},{ModelDownloader.show(this)})
+  for(i in 0..1){if(sourceTrack(i)!=null){labels.add(if(i==0)"İngilizce SRT dışa aktar" else "Türkçe SRT dışa aktar");actions.add{exportAi(i)}}}
+  labels.add("AI altyazılarını sil / yeniden oluştur");actions.add{AlertDialog.Builder(this).setTitle("AI altyazıları silinsin mi?").setMessage("Yalnızca bu filmin AI altyazıları ve yarım işlemleri silinir. Gömülü altyazılar ve modeller korunur.").setNegativeButton("Vazgeç",null).setPositiveButton("Sil"){_,_->clearAi(u)}.show()}
+  menuDialog("AI Altyazı • EN: ${if(en!=null)"Hazır" else "Eksik"} • TR: ${if(tr!=null)"Hazır" else "Eksik"}",labels,actions)
+ }
+ private fun clearAi(u:Uri){
+  val old=selected.map{tracks.getOrNull(it)?.label};for(i in 0..1){val f=aiFile(u,i);for(suffix in listOf("",".partial",".checkpoint",".bak",".new")){java.io.File(f.path+suffix).delete()}}
+  tracks=tracks.filter{it.label!=aiLabel(0)&&it.label!=aiLabel(1)}
+  for(i in 0..1){selected[i]=tracks.indexOfFirst{it.label==old[i]};if(selected[i]<0)selected[i]=tracks.indexOfFirst{it.label.startsWith(if(i==0)"İngilizce" else "Türkçe")};filmKey("sub$i")?.let{prefs.edit().putString(it,tracks.getOrNull(selected[i])?.label?:"OFF").apply()}}
+  stopLearning();loop=false;loopCue=null;lastCue=null;lastTexts=arrayOf("","");Toast.makeText(this,"AI altyazıları silindi",0).show()
+ }
+ private fun exportAi(i:Int){val t=sourceTrack(i)?:return;exportText=AiSrt.encode(t.cues);startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/x-subrip";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,(fileTitle.text.toString().substringBeforeLast('.')+if(i==0)".en.srt" else ".tr.srt"))},9)}
+ private fun runAi(wantEn:Boolean,wantTr:Boolean){
+  val u=uri?:return;if(fullAiCancel!=null||aiScanning)return
+  val en=sourceTrack(0);val tr=sourceTrack(1)
+  val needTr=wantTr&&tr==null;val needEn=(wantEn||needTr)&&en==null
+  if(!needEn&&!needTr){for(i in 0..1){if((i==0&&wantEn)||(i==1&&wantTr)){val t=sourceTrack(i)?:continue;selected[i]=tracks.indexOf(t);filmKey("sub$i")?.let{prefs.edit().putString(it,t.label).apply()}}};Toast.makeText(this,"Mevcut altyazılar hazır",0).show();return}
+  val model=ModelDownloader.modelFile(this);if(needEn&&!model.isFile){ModelDownloader.show(this);return}
+  val duration=player.duration;if(needEn&&duration<=0){Toast.makeText(this,"Film süresi henüz hazır değil",0).show();return}
+  val gen=generation;stopLearning();player.pause();val cancel=java.util.concurrent.atomic.AtomicBoolean(false);fullAiCancel=cancel
+  val label=text("Hazırlanıyor…",16f).apply{setPadding(dp(16),dp(12),dp(16),dp(12))};val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100}
   val layout=LinearLayout(this).apply{orientation=1;addView(label);addView(bar)}
-  val d=AlertDialog.Builder(this).setTitle("AI İngilizce altyazı").setView(layout).setCancelable(false).setNegativeButton("Durdur",null).create()
-  d.show();d.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener{cancel.set(true);it.isEnabled=false;label.text="Mevcut ses parçası bitince duracak…"}
+  val d=AlertDialog.Builder(this).setTitle("AI Altyazı").setView(layout).setCancelable(false).setNegativeButton("Durdur",null).create();d.show();d.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener{cancel.set(true);it.isEnabled=false;label.text="Mevcut işlem bitince duracak…"}
   window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+  fun update(p:Int,msg:String){runOnUiThread{if(!isDestroyed&&!cancel.get()){bar.progress=p.coerceIn(0,100);label.text=msg}}}
   thread{
-   val started=SystemClock.elapsedRealtime();var baseline=-1L
-   var result:java.io.File?=null
+   var english=en?.cues.orEmpty();var generatedEn:List<Cue>?=null;var generatedTr:List<Cue>?=null
    val message=try{
-    result=FullSubtitle.run(applicationContext,u,model,duration,{cancel.get()}){ms,count->
-     if(baseline<0)baseline=ms
-     val percent=(ms*100/duration).toInt().coerceIn(0,99)
-     val elapsed=SystemClock.elapsedRealtime()-started
-     val eta=if(ms>baseline) ((duration-ms).coerceAtLeast(0)*elapsed/(ms-baseline)/1000) else -1L
-     runOnUiThread{if(!isDestroyed&&!cancel.get()){bar.progress=percent;label.text="%$percent • $count altyazı\nİşlenen: ${time(ms)} / ${time(duration)}"+if(eta>=0) "\nTahmini kalan: ${eta/60} dk ${eta%60} sn" else ""}}
-    };"İngilizce altyazı kaydedildi."
-   }catch(e:Exception){if(cancel.get())"Durduruldu. Tamamlanan parçalar saklandı. Aynı menüden devam edebilirsin." else "AI hatası: ${e.message}"}catch(e:LinkageError){"Whisper bağlantı hatası: ${e.message}"}
-   runOnUiThread{fullAiCancel=null;if(!isDestroyed&&!isFinishing){window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);d.dismiss();val f=result;if(f!=null&&gen==generation){importSrt(Uri.fromFile(f))}else AlertDialog.Builder(this).setTitle("AI altyazı").setMessage(message).setPositiveButton("Tamam",null).show()}}
+    if(needEn){val started=SystemClock.elapsedRealtime();val f=FullSubtitle.run(applicationContext,u,model,duration,{cancel.get()}){ms,count->val p=(ms*100/duration).toInt().coerceIn(0,99);val eta=if(ms>0)(duration-ms).coerceAtLeast(0)*(SystemClock.elapsedRealtime()-started)/ms/1000 else 0;update(if(needTr)p*80/100 else p,"İngilizce • %$p • $count altyazı\nTahmini kalan: ${eta/60} dk ${eta%60} sn")};english=AiSrt.read(f);check(english.isNotEmpty()){ "İngilizce SRT boş" };generatedEn=english}
+    if(cancel.get())throw java.util.concurrent.CancellationException()
+    if(needTr){update(if(needEn)80 else 0,"Türkçe model hazırlanıyor…");generatedTr=TurkishSubtitle.run(applicationContext,u,english,{cancel.get()}){n,total->val p=n*100/total;update(if(needEn)80+p/5 else p,"Türkçe • $n / $total • %$p")}}
+    "Altyazılar hazır."
+   }catch(e:Exception){if(cancel.get())"Durduruldu. Kaydedilen bölümler korunuyor." else "AI hatası: ${e.message}"}catch(e:LinkageError){"Whisper bağlantı hatası: ${e.message}"}
+   runOnUiThread{fullAiCancel=null;if(!isDestroyed&&!isFinishing){d.dismiss();if(gen==generation){generatedEn?.let{activateAi(0,it)};generatedTr?.let{activateAi(1,it)};if(wantEn&&generatedEn==null&&en!=null)selected[0]=tracks.indexOf(en);if(wantTr&&generatedTr==null&&tr!=null)selected[1]=tracks.indexOf(tr)};AlertDialog.Builder(this).setTitle("AI Altyazı").setMessage(message).setPositiveButton("Tamam",null).show()}}
   }
  }
- fun aiTurkish(){
-  val u=uri?:return
-  if(fullAiCancel!=null)return
-  val source=tracks.getOrNull(selected[0])?.cues.orEmpty()
-  if(source.isEmpty()){Toast.makeText(this,"Önce İngilizce altyazıyı aç ve seç",Toast.LENGTH_LONG).show();return}
-  val cancel=java.util.concurrent.atomic.AtomicBoolean(false);fullAiCancel=cancel
-  val gen=generation;stopLearning();player.pause()
-  val d=AlertDialog.Builder(this).setTitle("AI Türkçe altyazı").setMessage("Çeviri modeli hazırlanıyor. İlk kullanımda internet gerekir.").setCancelable(false).setNegativeButton("Durdur",null).create()
-  d.show();d.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener{cancel.set(true);it.isEnabled=false;d.setMessage("Mevcut işlem bitince duracak…")}
-  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-  thread {
-   var result:List<Cue>?=null
-   val message=try{result=TurkishSubtitle.run(applicationContext,u,source,{cancel.get()}){n,total->runOnUiThread{if(!isDestroyed&&!cancel.get())d.setMessage("Çevriliyor: $n / $total • %${n*100/total}")}};"Türkçe altyazı kaydedildi."}catch(e:Exception){if(cancel.get())"İptal edildi." else "Çeviri hatası: ${e.message}"}
-   runOnUiThread{fullAiCancel=null;if(!isDestroyed&&!isFinishing){window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);d.dismiss();val r=result;if(r!=null&&gen==generation){tracks=tracks+Track("Türkçe AI",r);selected[1]=tracks.lastIndex};AlertDialog.Builder(this).setTitle("AI Türkçe altyazı").setMessage(message).setPositiveButton("Tamam",null).show()}}
-  }
- }
- fun openAiTurkish(){val u=uri?:return;val f=TurkishSubtitle.file(this,u);if(f.isFile)importSrt(Uri.fromFile(f)) else Toast.makeText(this,"Kaydedilmiş Türkçe altyazı yok",0).show()}
- fun advancedMenu(){val labels=mutableListOf("Oynatıcı ayarları","Altyazı görünümü","Altyazı geçmişi");val actions=mutableListOf<()->Unit>({settingsDialog()},{appearance()},{history()});extraMenu(labels,actions);labels.add("AI altyazı modeli");actions.add{ModelDownloader.show(this)};labels.add("AI ses testi (30 sn)");actions.add{aiAudioTest()};labels.add("AI İngilizce testi (30 sn)");actions.add{aiWhisperTest()};labels.add("AI İngilizce altyazı oluştur / devam et");actions.add{aiFullFilm()};labels.add("AI Türkçe altyazı oluştur");actions.add{aiTurkish()};labels.add("Kaydedilmiş AI Türkçe altyazıyı aç");actions.add{openAiTurkish()};menuDialog("Film English • Menü",labels,actions)}
+ fun advancedMenu(){val labels=mutableListOf("Oynatıcı ayarları","Altyazı görünümü","Altyazı geçmişi");val actions=mutableListOf<()->Unit>({settingsDialog()},{appearance()},{history()});extraMenu(labels,actions);labels.add("AI Altyazı Yöneticisi");actions.add{aiManager()};menuDialog("Film English • Menü",labels,actions)}
  fun extraMenu(labels:MutableList<String>,actions:MutableList<()->Unit>){labels.add("Akıllı öğrenme");actions.add{learningDialog()};labels.add("Shadowing ayarları");actions.add{shadowSettings()};labels.add("Harici SRT");actions.add{pickSrt()};labels.add("A–B tekrar");actions.add{abDialog()};labels.add("Çalışma istatistikleri");actions.add{statsDialog()}}
  fun applyAppearance(){for(i in 0..1){captions[i].setTextColor(prefs.getInt("color$i",if(i==0)Color.WHITE else 0xffffdf75.toInt()));captions[i].setBackgroundColor(prefs.getInt("alpha$i",0) shl 24);captions[i].setShadowLayer(prefs.getFloat("shadow$i",5f),1f,1f,Color.BLACK)}}
  fun appearance(){val l=LinearLayout(this).apply{orientation=1};val colors=intArrayOf(Color.WHITE,0xffffdf75.toInt(),0xffa5ebcd.toInt(),0xff8dc9ff.toInt(),0xffff9999.toInt());for(i in 0..1){l.addView(text(if(i==0)"İngilizce" else "Türkçe"));val r=row();colors.forEach{c->r.addView(button("●"){prefs.edit().putInt("color$i",c).apply();applyAppearance()}.apply{setTextColor(c)},LinearLayout.LayoutParams(0,dp(44),1f))};l.addView(r);l.addView(text("Arka plan"));l.addView(SeekBar(this).apply{max=255;progress=prefs.getInt("alpha$i",0);setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{override fun onStartTrackingTouch(s:SeekBar){};override fun onStopTrackingTouch(s:SeekBar){};override fun onProgressChanged(s:SeekBar,p:Int,u:Boolean){if(u){prefs.edit().putInt("alpha$i",p).apply();applyAppearance()}}})});l.addView(button("Gölge aç / kapat"){prefs.edit().putFloat("shadow$i",if(prefs.getFloat("shadow$i",5f)>0)0f else 5f).apply();applyAppearance()})};l.addView(button("Boyut ve gecikme"){captionSettings()});l.addView(button("Konum ve mesafe"){positionDialog()});AlertDialog.Builder(this,AlertDialog.THEME_DEVICE_DEFAULT_DARK).setTitle("Altyazı görünümü").setView(scrollContent(l)).setPositiveButton("Kapat",null).show()}
@@ -200,7 +188,7 @@ class MainActivity : Activity() {
  val actual=opts.indexOfFirst{it.first.isTrackSelected(it.second)}
  audioSignature=signature
  }
- override fun onActivityResult(r:Int,c:Int,d:Intent?){super.onActivityResult(r,c,d);if(r==8&&c==RESULT_OK){d?.data?.let{importSrt(it)};return};if(r!=7||c!=RESULT_OK)return;val u=d?.data?:return;saveFilm();stopLearning();abStart=null;abEnd=null;uri=u;welcome.visibility=View.GONE;view.visibility=View.VISIBLE;prefs.edit().putString("recent_uri",u.toString()).apply();showControls(true);layoutVideo();fileTitle.text=u.lastPathSegment?.substringAfterLast('/')?:"Film English";try{contentResolver.takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){};val gen=++generation;tracks=emptyList();selected=intArrayOf(-1,-1);lastCue=null;loop=false;loopCue=null;lastTexts=arrayOf("","");last.text="Son cümle";choices.forEach{options(it,listOf("Taranıyor…")){}};audioOptions=emptyList();audioSignature="";player.setMediaItem(MediaItem.fromUri(u));player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,true).setPreferredAudioLanguage(prefs.getString("$u::audio","eng")?:"eng").build();player.setPlaybackSpeed(prefs.getFloat("$u::speed",1f));player.prepare();player.seekTo(prefs.getLong(u.toString(),0));player.play();status.text="Gömülü altyazılar taranıyor…";thread{try{val result=try{Mp4Text.extract(this,u).ifEmpty{extract(u)}}catch(e:Exception){val fallback=extract(u);if(fallback.isEmpty())throw e else fallback};runOnUiThread{if(gen==generation){tracks=result;for(i in 0..1){val target=if(i==0)"İngilizce" else "Türkçe";val best=result.indices.filter{result[it].label.startsWith(target)}.maxByOrNull{result[it].cues.size}?:-1;val saved=prefs.getString("$u::sub$i",null);selected[i]=if(saved=="OFF")-1 else if(saved!=null)result.indexOfFirst{it.label==saved}.takeIf{it>=0}?:best else best};status.text="${result.size} gömülü metin kanalı • ${result.sumOf{it.cues.size}} cümle"}}}catch(e:Exception){runOnUiThread{if(gen==generation)status.text="Altyazı okuma hatası: ${e.message}"}}}}
+ override fun onActivityResult(r:Int,c:Int,d:Intent?){super.onActivityResult(r,c,d);if(r==9){val payload=exportText;exportText=null;if(c==RESULT_OK&&payload!=null){try{val dest=d?.data?:error("Dosya seçilmedi");contentResolver.openOutputStream(dest,"wt")?.use{it.write(payload.toByteArray(Charsets.UTF_8))}?:error("Dosya açılamadı");Toast.makeText(this,"SRT kaydedildi",0).show()}catch(e:Exception){Toast.makeText(this,"SRT: ${e.message}",0).show()}};return};if(r==8&&c==RESULT_OK){d?.data?.let{importSrt(it)};return};if(r!=7||c!=RESULT_OK)return;val u=d?.data?:return;saveFilm();stopLearning();abStart=null;abEnd=null;uri=u;welcome.visibility=View.GONE;view.visibility=View.VISIBLE;prefs.edit().putString("recent_uri",u.toString()).apply();showControls(true);layoutVideo();fileTitle.text=u.lastPathSegment?.substringAfterLast('/')?:"Film English";try{contentResolver.takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){};val gen=++generation;aiScanning=true;tracks=emptyList();selected=intArrayOf(-1,-1);lastCue=null;loop=false;loopCue=null;lastTexts=arrayOf("","");last.text="Son cümle";choices.forEach{options(it,listOf("Taranıyor…")){}};audioOptions=emptyList();audioSignature="";player.setMediaItem(MediaItem.fromUri(u));player.trackSelectionParameters=player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,true).setPreferredAudioLanguage(prefs.getString("$u::audio","eng")?:"eng").build();player.setPlaybackSpeed(prefs.getFloat("$u::speed",1f));player.prepare();player.seekTo(prefs.getLong(u.toString(),0));player.play();status.text="Gömülü altyazılar taranıyor…";thread{try{val result=(runCatching{Mp4Text.extract(this,u).ifEmpty{extract(u)}}.getOrElse{runCatching{extract(u)}.getOrDefault(emptyList())})+savedAi(u);runOnUiThread{if(gen==generation){aiScanning=false;tracks=result;for(i in 0..1){val target=if(i==0)"İngilizce" else "Türkçe";val best=result.indices.filter{result[it].label.startsWith(target)}.maxByOrNull{result[it].cues.size}?:-1;val saved=prefs.getString("$u::sub$i",null);selected[i]=if(saved=="OFF")-1 else if(saved!=null)result.indexOfFirst{it.label==saved}.takeIf{it>=0}?:best else best};status.text="${result.size} gömülü metin kanalı • ${result.sumOf{it.cues.size}} cümle"}}}catch(e:Exception){runOnUiThread{if(gen==generation){aiScanning=false;status.text="Altyazı okuma hatası: ${e.message}"}}}}}
  fun extract(u:Uri):List<Track>{val result=mutableListOf<Track>();val ex=MediaExtractor();try{ex.setDataSource(this,u,null);for(i in 0 until ex.trackCount){val f=ex.getTrackFormat(i);val mime=f.getString(MediaFormat.KEY_MIME)?:continue;if(mime!="application/x-quicktime-tx3g"&&mime!="text/3gpp"&&mime!="application/tx3g")continue;ex.selectTrack(i);ex.seekTo(0,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);val cues=mutableListOf<Cue>();val buf=java.nio.ByteBuffer.allocate(1024*1024);var previous:Pair<Long,String>?=null;while(true){buf.clear();val n=ex.readSampleData(buf,0);if(n<0)break;val time=ex.sampleTime/1000;previous?.let{if(it.second.isNotBlank()&&time>it.first)cues.add(Cue(it.first,time,it.second))};val len=if(n>=2)((buf.get(0).toInt() and 255) shl 8)+(buf.get(1).toInt() and 255) else 0;val bytes=ByteArray(len.coerceAtMost((n-2).coerceAtLeast(0)));if(bytes.isNotEmpty()){buf.position(2);buf.get(bytes)};val str=if(bytes.size>=2&&((bytes[0].toInt() and 255)==254||(bytes[0].toInt() and 255)==255))String(bytes,Charsets.UTF_16) else String(bytes,Charsets.UTF_8);previous=time to str.trim();if(!ex.advance())break};previous?.let{if(it.second.isNotBlank())cues.add(Cue(it.first,it.first+3000,it.second))};ex.unselectTrack(i);result.add(Track("${lang(if(f.containsKey(MediaFormat.KEY_LANGUAGE))f.getString(MediaFormat.KEY_LANGUAGE) else null)} #${i+1} (${cues.size})",cues))}}finally{ex.release()};return result}
  fun currentList()=tracks.getOrNull(selected[0])?.cues?:tracks.getOrNull(selected[1])?.cues?:emptyList()
  fun navigate(dir:Int){val l=currentList();if(l.isEmpty()){Toast.makeText(this,"Altyazı seçilmedi",0).show();return};val t=player.currentPosition;val c=if(dir<0)l.lastOrNull{it.start<t-350} else l.firstOrNull{it.start>t+350};c?.let{player.seekTo(it.start);lastCue=it;if(loop)loopCue=it}}

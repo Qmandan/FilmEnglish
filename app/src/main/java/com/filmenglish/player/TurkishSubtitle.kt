@@ -17,21 +17,24 @@ object TurkishSubtitle {
         val client = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH).setTargetLanguage(TranslateLanguage.TURKISH).build())
         try {
             Tasks.await(client.downloadModelIfNeeded(DownloadConditions.Builder().build()), 15, TimeUnit.MINUTES)
-            val result = ArrayList<MainActivity.Cue>()
-            for (cue in cues) {
+            val target=file(context,uri)
+            val checkpoint=File(target.path+".checkpoint")
+            val hash=java.security.MessageDigest.getInstance("SHA-256").digest(AiSrt.encode(cues).toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
+            val saved=runCatching{AtomicFile(checkpoint).openRead().bufferedReader().use{it.readText()}}.getOrDefault("")
+            val previous=if(saved.substringBefore('\n')==hash)AiSrt.parse(saved.substringAfter('\n',"")) else emptyList()
+            val result=ArrayList<MainActivity.Cue>()
+            if(previous.size<=cues.size&&previous.indices.all{previous[it].start==cues[it].start&&previous[it].end==cues[it].end})result.addAll(previous)
+            progress(result.size,cues.size)
+            for (cue in cues.drop(result.size)) {
                 if(cancelled()) throw CancellationException()
                 val translated = Tasks.await(client.translate(cue.text), 60, TimeUnit.SECONDS)
                 check(translated.isNotBlank()) { "Boş çeviri: ${result.size+1}" }
                 result.add(cue.copy(text=translated))
+                AiSrt.write(checkpoint,hash+"\n"+AiSrt.encode(result))
                 progress(result.size,cues.size)
             }
             if(cancelled()) throw CancellationException()
-            fun stamp(ms:Long) = String.format(java.util.Locale.US,"%02d:%02d:%02d,%03d",ms/3600000,ms/60000%60,ms/1000%60,ms%1000)
-            val target=file(context,uri); target.parentFile?.mkdirs()
-            val atomic=AtomicFile(target); val out=atomic.startWrite()
-            try {
-                out.write(result.mapIndexed { i,c -> "${i+1}\n${stamp(c.start)} --> ${stamp(c.end)}\n${c.text}\n\n" }.joinToString("").toByteArray(Charsets.UTF_8)); atomic.finishWrite(out)
-            } catch(e:Exception) { atomic.failWrite(out); throw e }
+            AiSrt.write(target,AiSrt.encode(result));checkpoint.delete()
             return result
         } finally { client.close() }
     }
