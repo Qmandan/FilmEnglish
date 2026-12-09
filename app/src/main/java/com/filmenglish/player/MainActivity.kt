@@ -102,44 +102,58 @@ class MainActivity : Activity() {
    runOnUiThread{if(!isFinishing&&!isDestroyed){d.dismiss();if(gen==generation&&resume)player.play();AlertDialog.Builder(this).setTitle("AI İngilizce test sonucu").setMessage(message).setPositiveButton("Tamam",null).show()}}
   }
  }
- fun aiCpuBenchmark(){
-  val u=uri?:run{Toast.makeText(this,"Önce film seç",0).show();return}
+
+ private var fullAiCancel: java.util.concurrent.atomic.AtomicBoolean? = null
+ fun aiFullFilm(){
+  val u=uri?:return
+  if(fullAiCancel!=null)return
   val model=ModelDownloader.modelFile(this)
   if(!model.isFile){ModelDownloader.show(this);return}
-  val resume=player.isPlaying;player.pause();val gen=generation
-  val cancel=java.util.concurrent.atomic.AtomicBoolean(false)
-  val d=AlertDialog.Builder(this).setTitle("AI CPU hız testi").setMessage("Aynı 30 saniyelik ses hazırlanıyor…").setCancelable(false).setNegativeButton("Durdur",null).create()
-  d.show();d.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener{cancel.set(true);it.isEnabled=false;d.setMessage("Mevcut ölçüm bitince duracak…")}
-  thread {
-   val message=try {
-    val pcm=ShortArray(480000);var used=0
-    AudioExtractor.decode(applicationContext,u,30_000_000L,{cancel.get()}){_,block->val n=minOf(block.size,pcm.size-used);if(n>0){block.copyInto(pcm,used,0,n);used+=n}}
-    check(used>0){"Ses verisi yok"}
-    val audio=pcm.copyOf(used)
-    val results=mutableListOf<Pair<Int,Long>>()
-    var reference:String?=null
-    val report=StringBuilder()
-    for(count in listOf(4,6,8)){
-     if(cancel.get())break
-     runOnUiThread{if(!isFinishing&&!isDestroyed&&!cancel.get())d.setMessage("$count iş parçacığı test ediliyor…")}
-     val start=android.os.SystemClock.elapsedRealtime()
-     val output=WhisperBridge.nativeTranscribe(model.absolutePath,audio,count).toString(Charsets.UTF_8)
-     val elapsed=android.os.SystemClock.elapsedRealtime()-start
-     if(reference==null)reference=output
-     results.add(count to elapsed)
-     report.append("$count iş parçacığı: ${elapsed/1000.0} sn\n")
-     report.append(if(output==reference)"Çıktı: aynı\n\n" else "Çıktı: farklı\n\n")
-    }
-    val best=results.minByOrNull{it.second}
-    if(best!=null)report.append("En hızlı ölçüm: ${best.first} iş parçacığı (${best.second/1000.0} sn)\n")
-    if(cancel.get())report.append("Test durduruldu.\n")
-    report.append("\nModel yükleme süreleri dahil. Normal AI testi değişmedi (en fazla 4 iş parçacığı).")
-    report.toString()
-   }catch(e:Exception){if(cancel.get())"Test durduruldu" else "AI hatası: ${e.message}"}catch(e:LinkageError){"Whisper bağlantı hatası: ${e.message}"}
-   runOnUiThread{if(!isFinishing&&!isDestroyed){d.dismiss();if(gen==generation&&resume)player.play();AlertDialog.Builder(this).setTitle("AI CPU hız testi sonucu").setMessage(message).setPositiveButton("Tamam",null).show()}}
+  val existing=FullSubtitle.file(this,u)
+  if(existing.isFile){importSrt(Uri.fromFile(existing));return}
+  val duration=player.duration
+  if(duration<=0){Toast.makeText(this,"Film süresi henüz hazır değil",0).show();return}
+  stopLearning();player.pause();val gen=generation
+  val cancel=java.util.concurrent.atomic.AtomicBoolean(false);fullAiCancel=cancel
+  val label=TextView(this).apply{text="Ses hazırlanıyor…";setPadding(dp(16),dp(12),dp(16),dp(12))}
+  val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100}
+  val layout=LinearLayout(this).apply{orientation=1;addView(label);addView(bar)}
+  val d=AlertDialog.Builder(this).setTitle("AI İngilizce altyazı").setView(layout).setCancelable(false).setNegativeButton("Durdur",null).create()
+  d.show();d.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener{cancel.set(true);it.isEnabled=false;label.text="Mevcut ses parçası bitince duracak…"}
+  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+  thread{
+   val started=SystemClock.elapsedRealtime();var baseline=-1L
+   var result:java.io.File?=null
+   val message=try{
+    result=FullSubtitle.run(applicationContext,u,model,duration,{cancel.get()}){ms,count->
+     if(baseline<0)baseline=ms
+     val percent=(ms*100/duration).toInt().coerceIn(0,99)
+     val elapsed=SystemClock.elapsedRealtime()-started
+     val eta=if(ms>baseline) ((duration-ms).coerceAtLeast(0)*elapsed/(ms-baseline)/1000) else -1L
+     runOnUiThread{if(!isDestroyed&&!cancel.get()){bar.progress=percent;label.text="%$percent • $count altyazı\nİşlenen: ${time(ms)} / ${time(duration)}"+if(eta>=0) "\nTahmini kalan: ${eta/60} dk ${eta%60} sn" else ""}}
+    };"İngilizce altyazı kaydedildi."
+   }catch(e:Exception){if(cancel.get())"Durduruldu. Tamamlanan parçalar saklandı. Aynı menüden devam edebilirsin." else "AI hatası: ${e.message}"}catch(e:LinkageError){"Whisper bağlantı hatası: ${e.message}"}
+   runOnUiThread{fullAiCancel=null;if(!isDestroyed&&!isFinishing){window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);d.dismiss();val f=result;if(f!=null&&gen==generation){importSrt(Uri.fromFile(f))}else AlertDialog.Builder(this).setTitle("AI altyazı").setMessage(message).setPositiveButton("Tamam",null).show()}}
   }
  }
- fun advancedMenu(){val labels=mutableListOf("Oynatıcı ayarları","Altyazı görünümü","Altyazı geçmişi");val actions=mutableListOf<()->Unit>({settingsDialog()},{appearance()},{history()});extraMenu(labels,actions);labels.add("AI altyazı modeli");actions.add{ModelDownloader.show(this)};labels.add("AI ses testi (30 sn)");actions.add{aiAudioTest()};labels.add("AI İngilizce testi (30 sn)");actions.add{aiWhisperTest()};labels.add("AI CPU hız testi (4/6/8)");actions.add{aiCpuBenchmark()};menuDialog("Film English • Menü",labels,actions)}
+ fun aiTurkish(){
+  val u=uri?:return
+  if(fullAiCancel!=null)return
+  val source=tracks.getOrNull(selected[0])?.cues.orEmpty()
+  if(source.isEmpty()){Toast.makeText(this,"Önce İngilizce altyazıyı aç ve seç",Toast.LENGTH_LONG).show();return}
+  val cancel=java.util.concurrent.atomic.AtomicBoolean(false);fullAiCancel=cancel
+  val gen=generation;stopLearning();player.pause()
+  val d=AlertDialog.Builder(this).setTitle("AI Türkçe altyazı").setMessage("Çeviri modeli hazırlanıyor. İlk kullanımda internet gerekir.").setCancelable(false).setNegativeButton("Durdur",null).create()
+  d.show();d.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener{cancel.set(true);it.isEnabled=false;d.setMessage("Mevcut işlem bitince duracak…")}
+  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+  thread {
+   var result:List<Cue>?=null
+   val message=try{result=TurkishSubtitle.run(applicationContext,u,source,{cancel.get()}){n,total->runOnUiThread{if(!isDestroyed&&!cancel.get())d.setMessage("Çevriliyor: $n / $total • %${n*100/total}")}};"Türkçe altyazı kaydedildi."}catch(e:Exception){if(cancel.get())"İptal edildi." else "Çeviri hatası: ${e.message}"}
+   runOnUiThread{fullAiCancel=null;if(!isDestroyed&&!isFinishing){window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);d.dismiss();val r=result;if(r!=null&&gen==generation){tracks=tracks+Track("Türkçe AI",r);selected[1]=tracks.lastIndex};AlertDialog.Builder(this).setTitle("AI Türkçe altyazı").setMessage(message).setPositiveButton("Tamam",null).show()}}
+  }
+ }
+ fun openAiTurkish(){val u=uri?:return;val f=TurkishSubtitle.file(this,u);if(f.isFile)importSrt(Uri.fromFile(f)) else Toast.makeText(this,"Kaydedilmiş Türkçe altyazı yok",0).show()}
+ fun advancedMenu(){val labels=mutableListOf("Oynatıcı ayarları","Altyazı görünümü","Altyazı geçmişi");val actions=mutableListOf<()->Unit>({settingsDialog()},{appearance()},{history()});extraMenu(labels,actions);labels.add("AI altyazı modeli");actions.add{ModelDownloader.show(this)};labels.add("AI ses testi (30 sn)");actions.add{aiAudioTest()};labels.add("AI İngilizce testi (30 sn)");actions.add{aiWhisperTest()};labels.add("AI İngilizce altyazı oluştur / devam et");actions.add{aiFullFilm()};labels.add("AI Türkçe altyazı oluştur");actions.add{aiTurkish()};labels.add("Kaydedilmiş AI Türkçe altyazıyı aç");actions.add{openAiTurkish()};menuDialog("Film English • Menü",labels,actions)}
  fun extraMenu(labels:MutableList<String>,actions:MutableList<()->Unit>){labels.add("Akıllı öğrenme");actions.add{learningDialog()};labels.add("Shadowing ayarları");actions.add{shadowSettings()};labels.add("Harici SRT");actions.add{pickSrt()};labels.add("A–B tekrar");actions.add{abDialog()};labels.add("Çalışma istatistikleri");actions.add{statsDialog()}}
  fun applyAppearance(){for(i in 0..1){captions[i].setTextColor(prefs.getInt("color$i",if(i==0)Color.WHITE else 0xffffdf75.toInt()));captions[i].setBackgroundColor(prefs.getInt("alpha$i",0) shl 24);captions[i].setShadowLayer(prefs.getFloat("shadow$i",5f),1f,1f,Color.BLACK)}}
  fun appearance(){val l=LinearLayout(this).apply{orientation=1};val colors=intArrayOf(Color.WHITE,0xffffdf75.toInt(),0xffa5ebcd.toInt(),0xff8dc9ff.toInt(),0xffff9999.toInt());for(i in 0..1){l.addView(text(if(i==0)"İngilizce" else "Türkçe"));val r=row();colors.forEach{c->r.addView(button("●"){prefs.edit().putInt("color$i",c).apply();applyAppearance()}.apply{setTextColor(c)},LinearLayout.LayoutParams(0,dp(44),1f))};l.addView(r);l.addView(text("Arka plan"));l.addView(SeekBar(this).apply{max=255;progress=prefs.getInt("alpha$i",0);setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{override fun onStartTrackingTouch(s:SeekBar){};override fun onStopTrackingTouch(s:SeekBar){};override fun onProgressChanged(s:SeekBar,p:Int,u:Boolean){if(u){prefs.edit().putInt("alpha$i",p).apply();applyAppearance()}}})});l.addView(button("Gölge aç / kapat"){prefs.edit().putFloat("shadow$i",if(prefs.getFloat("shadow$i",5f)>0)0f else 5f).apply();applyAppearance()})};l.addView(button("Boyut ve gecikme"){captionSettings()});l.addView(button("Konum ve mesafe"){positionDialog()});AlertDialog.Builder(this,AlertDialog.THEME_DEVICE_DEFAULT_DARK).setTitle("Altyazı görünümü").setView(scrollContent(l)).setPositiveButton("Kapat",null).show()}
@@ -194,5 +208,5 @@ class MainActivity : Activity() {
  var foreground=true
  override fun onResume(){super.onResume();foreground=true}
  override fun onPause(){foreground=false;stopLearning();super.onPause();saveFilm();player.pause()}
- override fun onDestroy(){handler.removeCallbacks(tick);handler.removeCallbacks(hideTask);player.release();super.onDestroy()}
+ override fun onDestroy(){fullAiCancel?.set(true);handler.removeCallbacks(tick);handler.removeCallbacks(hideTask);player.release();super.onDestroy()}
 }
