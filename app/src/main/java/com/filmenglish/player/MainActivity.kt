@@ -208,5 +208,5 @@ class MainActivity : Activity() {
  var foreground=true
  override fun onResume(){super.onResume();foreground=true}
  override fun onPause(){foreground=false;stopLearning();super.onPause();saveFilm();player.pause()}
- override fun onDestroy(){handler.removeCallbacks(tick);handler.removeCallbacks(hideTask);player.release();super.onDestroy()}
+ override fun onDestroy(){handler.removeCallbacksAndMessages(null);player.release();super.onDestroy()}
 }

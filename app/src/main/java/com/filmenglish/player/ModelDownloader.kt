@@ -23,7 +23,7 @@ object ModelDownloader {
     fun show(activity: Activity) {
         val target = modelFile(activity)
         if (valid(target)) {
-            AlertDialog.Builder(activity).setTitle("Whisper Small.en").setMessage("Model hazır. Konuşma tanıma sonraki güncellemede eklenecek.").setPositiveButton("Tamam",null).show(); return
+            AlertDialog.Builder(activity).setTitle("Whisper Small.en").setMessage("Model hazır. Çevrimdışı İngilizce altyazı oluşturabilirsiniz.").setPositiveButton("Tamam",null).show(); return
         }
         if (busy.get()) { AlertDialog.Builder(activity).setMessage("Model zaten indiriliyor.").setPositiveButton("Tamam",null).show(); return }
         AlertDialog.Builder(activity).setTitle("AI altyazı modeli").setMessage("Whisper Small.en Q5_1 (~190 MB). Wi-Fi önerilir. Model bir kez indirilir.").setNegativeButton("Vazgeç",null).setPositiveButton("İndir") { _, _ -> download(activity,target) }.show()
