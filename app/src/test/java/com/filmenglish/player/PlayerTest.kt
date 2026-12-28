@@ -157,4 +157,18 @@ class PlayerTest {
             assertEquals(View.VISIBLE, a.centerBar.visibility)
         }
     }
+    @Test fun voiceDialogRestoresPlayer(){
+        withPlayer{a->
+            a.player.setPlaybackSpeed(.85f)
+            var closes=0
+            val session=SpeechPractice(a,listOf(MainActivity.Cue(100,500,"Hello")),0){closes++}
+            session.show()
+            assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing)
+            session.close()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1,closes)
+            assertEquals(.85f,a.player.playbackParameters.speed,.001f)
+            assertFalse(a.player.playWhenReady)
+        }
+    }
 }

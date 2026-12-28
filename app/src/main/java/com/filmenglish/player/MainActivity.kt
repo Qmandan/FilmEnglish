@@ -595,7 +595,7 @@ class MainActivity : Activity() {
             },
             LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(12) },
         )
-        line("Film English 5.0", 12f, Color.LTGRAY)
+        line("Film English 5.1", 12f, Color.LTGRAY)
         root.addView(welcome, FrameLayout.LayoutParams(-1, -1))
     }
 
@@ -1470,6 +1470,7 @@ class MainActivity : Activity() {
         menuDialog(
             "İngilizce öğrenme",
             listOf(
+                "Shadowing · Konuş ve değerlendir",
                 "Shadowing · Sesli tekrar",
                 "Dikte · Dinle ve yaz",
                 "Akıllı altyazı",
@@ -1481,6 +1482,7 @@ class MainActivity : Activity() {
                 "Çalışmayı durdur",
             ),
             listOf(
+                { requestPractice() },
                 { chooseLearning(2) },
                 { chooseLearning(3) },
                 { smartDialog() },
@@ -2071,8 +2073,56 @@ class MainActivity : Activity() {
         showControls(true)
     }
 
+    private var practice: SpeechPractice? = null
+    private var pendingVoice = -1
+
+    private fun notice(value: String) {
+        Toast.makeText(this, value, Toast.LENGTH_LONG).show()
+    }
+
+    private fun requestPractice() {
+        if (AiWorkService.busy) {
+            notice("Altyazı üretimi bitince tekrar dene.")
+            return
+        }
+        if (tracks.getOrNull(selected[0])?.cues.isNullOrEmpty()) {
+            notice("Önce İngilizce altyazıyı seç.")
+            return
+        }
+        if (!ModelDownloader.selected(this).ready(this)) {
+            ModelDownloader.show(this)
+            return
+        }
+        stopLearning()
+        player.pause()
+        if (
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingVoice = generation
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 951)
+        } else chooseLearning(4)
+    }
+
+    override fun onRequestPermissionsResult(
+        code: Int,
+        names: Array<out String>,
+        results: IntArray,
+    ) {
+        super.onRequestPermissionsResult(code, names, results)
+        if (code == 951 && pendingVoice == generation) {
+            pendingVoice = -1
+            if (results.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                chooseLearning(4)
+            else
+                notice("Değerlendirme için mikrofon izni gerekli. Klasik Shadowing kullanılabilir.")
+        }
+    }
+
     fun chooseLearning(mode: Int) {
-        val cues = if (mode == 3) tracks.getOrNull(selected[0])?.cues.orEmpty() else currentList()
+        val cues =
+            if (mode == 3 || mode == 4) tracks.getOrNull(selected[0])?.cues.orEmpty()
+            else currentList()
         if (cues.isEmpty()) {
             Toast.makeText(this, "Önce altyazı seçin", Toast.LENGTH_SHORT).show()
             return
@@ -2127,7 +2177,27 @@ class MainActivity : Activity() {
         list.setOnItemClickListener { _, _, i, _ ->
             val chosen = matches[i]
             d.dismiss()
-            if (mode == 3) startDictation(chosen) else startLearning(mode, chosen)
+            if (mode == 4) {
+                val lines =
+                    cues.filter {
+                        it.end - it.start in 1..23000L &&
+                            StudyTools.token.findAll(it.text).take(257).count() in 1..256
+                    }
+                val pos = lines.indexOf(chosen)
+                if (pos < 0) {
+                    notice("23 saniyeden kısa bir konuşma satırı seç.")
+                    return@setOnItemClickListener
+                }
+                clearRepeat()
+                captions.forEach { it.visibility = View.INVISIBLE }
+                val session =
+                    SpeechPractice(this, lines, pos) {
+                        practice = null
+                        showControls(true)
+                    }
+                practice = session
+                session.show()
+            } else if (mode == 3) startDictation(chosen) else startLearning(mode, chosen)
         }
         refresh()
         d.show()
@@ -2865,6 +2935,7 @@ class MainActivity : Activity() {
                         if (
                             c == null ||
                                 uri == null ||
+                                practice != null ||
                                 dictation != null ||
                                 (i == 1 &&
                                     learningCue == null &&
@@ -2908,6 +2979,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         foreground = false
+        practice?.close()
         dictation?.dismiss()
         speech?.stop()
         stopLearning()
@@ -2917,6 +2989,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        practice?.close()
         dictation?.dismiss()
         jobDialog?.dismiss()
         AiProtection.watching = false
