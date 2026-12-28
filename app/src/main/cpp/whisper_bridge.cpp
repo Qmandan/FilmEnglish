@@ -9,7 +9,7 @@ Java_com_filmenglish_player_WhisperBridge_nativeSystemInfo(JNIEnv* env, jobject)
 #include <memory>
 #include <sstream>
 #include <vector>
-static jbyteArray transcribe(JNIEnv* env, whisper_context* ctx, jshortArray pcm, jint threads) {
+static jbyteArray transcribe(JNIEnv* env, whisper_context* ctx, jshortArray pcm, jint threads, bool fast = false) {
     auto fail = [&](const char* message) -> jbyteArray {
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), message); return nullptr;
     };
@@ -23,6 +23,9 @@ static jbyteArray transcribe(JNIEnv* env, whisper_context* ctx, jshortArray pcm,
         for (int i=0;i<n;++i) audio[i]=input[i]/32768.0f;
         auto params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
         params.language = "en"; params.translate = false; params.no_context = true; params.n_threads = std::max(1, std::min(4, (int)threads));
+        // Small.en retains the original fallback strategy. Faster profiles use
+        // one greedy decode instead of retrying uncertain segments at hotter temperatures.
+        if (fast) { params.temperature_inc = 0.0f; params.greedy.best_of = 1; }
         params.print_progress = false; params.print_realtime = false; params.print_timestamps = false; params.print_special = false;
         if (whisper_full(ctx, params, audio.data(), n) != 0) return fail("Whisper transcription failed");
         std::ostringstream result;
@@ -70,4 +73,9 @@ Java_com_filmenglish_player_WhisperBridge_nativeRun(JNIEnv* env, jobject, jlong 
 extern "C" JNIEXPORT void JNICALL
 Java_com_filmenglish_player_WhisperBridge_nativeClose(JNIEnv*, jobject, jlong handle) {
     if (handle) whisper_free(reinterpret_cast<whisper_context*>(handle));
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_filmenglish_player_WhisperBridge_nativeFast(JNIEnv* env, jobject, jlong handle, jshortArray pcm, jint threads) {
+    return transcribe(env, reinterpret_cast<whisper_context*>(handle), pcm, threads, true);
 }

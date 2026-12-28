@@ -1,71 +1,207 @@
 package com.filmenglish.player
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlertDialog
-import android.widget.ProgressBar
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.content.Context
+import android.widget.*
 import java.io.File
-import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 object ModelDownloader {
-    private const val NAME = "ggml-small.en-q5_1.bin"
-    private const val URL_STRING = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin"
-    private val busy = AtomicBoolean(false)
-    fun modelFile(activity: Activity) = File(File(activity.filesDir, "models"), NAME)
-    private fun valid(file: File): Boolean = try {
-        file.length() in 180_000_000L..210_000_000L && RandomAccessFile(file,"r").use { it.readInt() == 0x6c6d6767 }
-    } catch (_: Exception) { false }
-    fun show(activity: Activity) {
-        val target = modelFile(activity)
-        if (valid(target)) {
-            AlertDialog.Builder(activity).setTitle("Whisper Small.en").setMessage("Model hazır. Çevrimdışı İngilizce altyazı oluşturabilirsiniz.").setPositiveButton("Tamam",null).show(); return
-        }
-        if (busy.get()) { AlertDialog.Builder(activity).setMessage("Model zaten indiriliyor.").setPositiveButton("Tamam",null).show(); return }
-        AlertDialog.Builder(activity).setTitle("AI altyazı modeli").setMessage("Whisper Small.en Q5_1 (~190 MB). Wi-Fi önerilir. Model bir kez indirilir.").setNegativeButton("Vazgeç",null).setPositiveButton("İndir") { _, _ -> download(activity,target) }.show()
+    data class Model(val id: String, val title: String, val mb: Int, val sha: String) {
+        val name = "ggml-$id.en-q5_1.bin"
+
+        fun file(ctx: Context) = File(File(ctx.filesDir, "models"), name)
+
+        fun ready(ctx: Context) = file(ctx).length() in (mb - 1) * 1_000_000L..(mb + 1) * 1_000_000L
     }
-    private fun download(activity: Activity,target: File) {
-        if (!busy.compareAndSet(false,true)) return
-        val cancelled = AtomicBoolean(false)
-        val label = TextView(activity).apply { text = "Bağlanıyor…" }
-        val bar = ProgressBar(activity,null,android.R.attr.progressBarStyleHorizontal).apply { max=100; isIndeterminate=true }
-        val layout = LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL; setPadding(40,24,40,24); addView(label); addView(bar) }
-        val dialog = AlertDialog.Builder(activity).setTitle("Model indiriliyor").setView(layout).setCancelable(false).setNegativeButton("İptal",null).create()
-        dialog.show(); dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { cancelled.set(true); label.text="İptal ediliyor…"; it.isEnabled=false }
+
+    private val small =
+        Model(
+            "small",
+            "Small.en · Kalite",
+            190,
+            "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30",
+        )
+    private val base =
+        Model(
+            "base",
+            "Base.en · Dengeli",
+            60,
+            "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f",
+        )
+    private val tiny =
+        Model(
+            "tiny",
+            "Tiny.en · Hız",
+            32,
+            "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b",
+        )
+    private val models = listOf(small, base, tiny)
+    private val busy = AtomicBoolean()
+
+    private fun prefs(c: Context) = c.getSharedPreferences("settings", 0)
+
+    fun selected(c: Context): Model {
+        val id = prefs(c).getString("asrModel", "small")
+        if (id != "auto") return models.firstOrNull { it.id == id } ?: small
+        val limited =
+            (c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice
+        val rank = if (limited) listOf(tiny, base, small) else listOf(base, small, tiny)
+        return rank.firstOrNull { it.ready(c) } ?: rank.first()
+    }
+
+    fun modelFile(c: Context) = selected(c).file(c)
+
+    fun show(a: Activity) {
+        if (busy.get()) {
+            Toast.makeText(a, "İndirme sürüyor", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val id = prefs(a).getString("asrModel", "small")
+        val rows =
+            models.map { it.title + "  ·  " + if (it.ready(a)) "Hazır" else "İndir ~${it.mb} MB" } +
+                "Otomatik · Yüklü modellerden seç"
+        AlertDialog.Builder(a, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("İngilizce konuşma modeli")
+            .setSingleChoiceItems(
+                rows.toTypedArray(),
+                (models.map { it.id } + "auto").indexOf(id),
+            ) { d, i ->
+                d.dismiss()
+                val m = models.getOrNull(i)
+                if (m == null || m.ready(a)) {
+                    prefs(a).edit().putString("asrModel", m?.id ?: "auto").apply()
+                    val chosen = selected(a)
+                    if (!chosen.ready(a)) confirm(a, chosen, true)
+                    else Toast.makeText(a, chosen.title, Toast.LENGTH_SHORT).show()
+                } else confirm(a, m, false)
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun confirm(a: Activity, m: Model, auto: Boolean) {
+        AlertDialog.Builder(a)
+            .setTitle(m.title)
+            .setMessage(
+                "Yaklaşık ${m.mb} MB indirilecek. Model çevrimdışı çalışır. Daha küçük modeller bazı sözcükleri kaçırabilir. Diğer modeller ve tamamlanmış altyazılar korunur."
+            )
+            .setNegativeButton("Vazgeç", null)
+            .setPositiveButton("İndir ve kullan") { _, _ -> download(a, m, auto) }
+            .show()
+    }
+
+    /** Verify on the worker thread, including existing V4.1 models. */
+    fun verify(c: Context, f: File, cancel: () -> Boolean) {
+        val m = models.first { it.name == f.name }
+        val key = "verified." + f.name
+        val mark = "${f.length()}:${f.lastModified()}:${m.sha}"
+        if (f.isFile && prefs(c).getString(key, null) == mark) return
+        val sha = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(65536)
+        f.inputStream().use { stream ->
+            while (true) {
+                if (cancel()) throw java.util.concurrent.CancellationException()
+                val n = stream.read(buf)
+                if (n < 0) break
+                sha.update(buf, 0, n)
+            }
+        }
+        if (hex(sha) != m.sha) {
+            f.renameTo(File(f.path + ".invalid"))
+            error("Model dosyası hasarlı. AI Altyazı menüsünden tekrar indirin.")
+        }
+        prefs(c).edit().putString(key, mark).apply()
+    }
+
+    private fun hex(sha: MessageDigest) =
+        sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    private fun download(a: Activity, m: Model, auto: Boolean) {
+        if (!busy.compareAndSet(false, true)) return
+        val cancel = AtomicBoolean()
+        val label =
+            TextView(a).apply {
+                text = "Bağlanıyor…"
+                setPadding(40, 28, 40, 28)
+            }
+        val dialog =
+            AlertDialog.Builder(a)
+                .setTitle(m.title)
+                .setView(label)
+                .setCancelable(false)
+                .setNegativeButton("İptal", null)
+                .show()
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+            cancel.set(true)
+            label.text = "İptal ediliyor…"
+            it.isEnabled = false
+        }
         thread {
-            val partial = File(target.parentFile, NAME+".part")
-            var connection: HttpURLConnection? = null
-            var message = "Model hazır."
-            try {
-                target.parentFile?.mkdirs()
-                if (target.parentFile!!.usableSpace < 220_000_000L) error("Yeterli boş alan yok.")
-                val conn = URL(URL_STRING).openConnection() as HttpURLConnection
-                connection=conn; conn.connectTimeout=20000; conn.readTimeout=20000; conn.instanceFollowRedirects=true
-                if(conn.responseCode != 200) error("HTTP ${conn.responseCode}")
-                val total=conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
-                var count=0L; var last=-1
-                conn.inputStream.use { input -> partial.outputStream().use { output ->
-                    val buffer=ByteArray(65536)
-                    while(true) {
-                        if(cancelled.get()) error("İndirme iptal edildi.")
-                        val n=input.read(buffer); if(n<0) break
-                        output.write(buffer,0,n); count+=n
-                        if(count>210_000_000L) error("Beklenmeyen dosya boyutu.")
-                        val percent=if(total>0) (count*100/total).toInt().coerceIn(0,100) else (count/1_000_000).toInt()
-                        if(percent!=last) { last=percent; val mb=count/1_000_000; activity.runOnUiThread { if(!activity.isDestroyed) { bar.isIndeterminate=total<=0; if(total>0) bar.progress=percent; label.text=if(total>0) "%$percent • $mb MB" else "$mb MB" } } }
+            val f = m.file(a)
+            val part = File(f.path + ".part")
+            var conn: HttpURLConnection? = null
+            val msg =
+                try {
+                    f.parentFile!!.mkdirs()
+                    check(f.parentFile!!.usableSpace > (m.mb + 12) * 1_000_000L) {
+                        "Yeterli boş alan yok."
                     }
-                } }
-                if(cancelled.get()) error("İndirme iptal edildi.")
-                if((total>0 && count!=total)||!valid(partial)) error("Model dosyası eksik veya geçersiz.")
-                if(target.exists()&&!target.delete()) error("Eski model silinemedi.")
-                if(!partial.renameTo(target)) error("Model kaydedilemedi.")
-            } catch(e: Exception) { message=e.message ?: "İndirme başarısız." }
-            finally { connection?.disconnect(); partial.delete(); busy.set(false) }
-            activity.runOnUiThread { if(!activity.isFinishing&&!activity.isDestroyed) { dialog.dismiss(); AlertDialog.Builder(activity).setTitle("AI altyazı modeli").setMessage(message).setPositiveButton("Tamam",null).show() } }
+                    val net =
+                        URL("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${m.name}")
+                            .openConnection() as HttpURLConnection
+                    conn = net
+                    net.connectTimeout = 20000
+                    net.readTimeout = 25000
+                    net.instanceFollowRedirects = true
+                    check(net.responseCode == 200) { "İndirme hatası ${net.responseCode}" }
+                    var count = 0L
+                    val sha = MessageDigest.getInstance("SHA-256")
+                    net.inputStream.use { input ->
+                        part.outputStream().use { out ->
+                            val buf = ByteArray(65536)
+                            while (true) {
+                                check(!cancel.get()) { "İndirme iptal edildi." }
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                count += n
+                                check(count < (m.mb + 2) * 1_000_000L) { "Beklenmeyen boyut" }
+                                sha.update(buf, 0, n)
+                                out.write(buf, 0, n)
+                                if (count / 1_000_000 != (count - n) / 1_000_000) {
+                                    val mb = count / 1_000_000
+                                    a.runOnUiThread {
+                                        if (!a.isDestroyed) label.text = "$mb / ~${m.mb} MB"
+                                    }
+                                }
+                            }
+                            out.fd.sync()
+                        }
+                    }
+                    check(!cancel.get()) { "İptal edildi." }
+                    check(hex(sha) == m.sha) { "İndirilen dosya doğrulanamadı." }
+                    check(part.renameTo(f)) { "Model kaydedilemedi." }
+                    prefs(a).edit().putString("asrModel", if (auto) "auto" else m.id).apply()
+                    "Model hazır. Oluşturmayı AI Altyazı menüsünden başlatın."
+                } catch (e: Exception) {
+                    e.message ?: "İndirme başarısız."
+                } finally {
+                    part.delete()
+                    conn?.disconnect()
+                    busy.set(false)
+                }
+            a.runOnUiThread {
+                if (!a.isFinishing && !a.isDestroyed) {
+                    dialog.dismiss()
+                    AlertDialog.Builder(a).setMessage(msg).setPositiveButton("Tamam", null).show()
+                }
+            }
         }
     }
 }

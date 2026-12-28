@@ -1,5 +1,72 @@
-# Film English Android v1.0 (ilk prototip)
+# Film English 5.0
 
-GitHub üzerinde boş bir repository oluşturun. ZIP içeriğini (app, .github, Gradle dosyaları) repository köküne yükleyin. Gizli .github klasörü dahil olmalı. Actions > Android APK > Run workflow. Başarılı çalışmanın Artifacts bölümünden FilmEnglish-APK ZIP dosyasını indirin, içindeki app-debug.apk dosyasını çıkarıp kurun. Android bilinmeyen uygulama yükleme izni isteyebilir. Debug APK kişisel test içindir.
+Android telefondaki filmleri çift altyazıyla izlemek ve İngilizce çalışmak için tam kaynak paketi. V4.1 kelime çevirisi, otomatik gizleme ve dikey yerleşim düzeltmeleri bu sürüme dahildir. Önceki ZIP’leri sırayla yüklemeniz gerekmez.
 
-Native Media3 oynatıcı ve Android MediaExtractor ile MP4 TX3G çift altyazı prototipi. MediaExtractor cihazda bu kanalları sunmuyorsa altyazılar görünmez. MKV video/ses desteği cihaz ve Media3'e bağlı; MKV altyazı ayrıştırma, harici SRT/VTT ve PGS henüz uygulanmadı. Derleme ve gerçek cihaz testi yapılmadı. Son altyazı örneği için 3 saniyelik tahmini süre kullanılır; edit list ve farklı zamanlama düzenleri test edilmelidir.
+## Telefonda GitHub güncellemesi
+
+1. FilmEnglish-V5.0.zip dosyasını Android’in Download klasörüne indirin. Mevcut uygulamayı silmeyin. Önemli altyazıları önce SRT olarak dışa aktarın.
+2. Termux’ta Git ve unzip kurulu olmalı. Gerekirse `pkg install git unzip` çalıştırın. İndirilenler klasörüne erişim yoksa `termux-setup-storage` ile izin verin.
+3. Aşağıdaki komutlar paketi geçici klasöre çıkarır. Betik varsayılan olarak `~/FilmEnglish` deposunda çalışır. Bu dizin yoksa Qmandan/FilmEnglish deposunu GitHub’dan klonlar. Yerel dosyalarınızı önce kontrol eder ve değişenleri Git’e ekler.
+
+```bash
+ZIP=/sdcard/Download/FilmEnglish-V5.0.zip
+D=$(mktemp -d) && unzip -q "$ZIP" -d "$D" && bash "$D/GUNCELLE.sh"
+```
+
+4. Listelenen değişiklikleri kontrol edin. Betik başarıyla tamamlanınca GitHub’a göndermek için aşağıdaki komutu çalıştırın.
+
+```bash
+cd ~/FilmEnglish && git commit -m "Film English V5.0" && git push origin HEAD
+```
+
+Başka bir klasördeki mevcut depo için betiğin sonuna dizin yolunu ekleyin. GitHub’ın kullanıcı doğrulaması gerekebilir. Kaydedilmemiş değişiklik, farklı kaynak veya beklenmeyen dal varsa betik durur. Kendi değişikliklerinizi incelemek için `git status` ve `git diff` kullanın. Kayıtlarınızı silmeyin veya zorla göndermeyin.
+
+5. GitHub’da **Actions → Android APK → son çalışma → Artifacts → FilmEnglish-APK** yolunu izleyin. İnen arşivdeki **app-debug.apk** dosyasını açın.
+
+**Kurulum uyarısı** — Uygulama kimliği `com.filmenglish.player` olarak korundu. Mevcut iş akışı debug APK üretiyor. Android güncelleme için aynı imza anahtarını ister. Yeni GitHub sunucusunda oluşturulan anahtar farklı olabilir. İmza hatasında mevcut uygulamayı kaldırmayın. Eski anahtarı kullanarak derleyin. Uygulamayı silmek yerel modelleri, tercihleri ve dışa aktarılmamış altyazıları silebilir.
+
+### Bilgisayardan ya da boş depoya yükleme
+
+ZIP’i açın. Projenin kökünde `app`, `.github`, `build.gradle`, `settings.gradle` ve `gradle.properties` birlikte bulunmalı. Yeni depoda gizli `.github/workflows/android.yml` dosyasını da ekleyin. Mevcut FilmEnglish deposunda bu iş akışı korunur. Termux betiği kişisel README dosyasını ve GitHub iş akışını değiştirmez. Güncelleyici yalnızca uyumlu V4.1 deposuna yöneliktir.
+
+## İlk film
+
+1. **Film seç** ile yerel MP4 açın. Üst satırda müzik işaretinden ses kanalını, EN ve TR düğmelerinden altyazıları seçin. Aynı dilde birden fazla kanal desteklenir.
+2. **AI Altyazı → Model seç** ile konuşma modelini seçin. Yüklü Small.en varsayılan olarak korunur. Önce Base.en ile kısa bir karşılaştırma yapabilirsiniz.
+3. **Eksikleri tamamla · EN + TR** öğesine dokunun. İngilizce altyazı hazırsa konuşma tanıma atlanır. Türkçesi de hazır olan filmde eldeki altyazılar açılır. Dili belirsiz veya birden çok İngilizce ses varsa doğru İngilizce kanalı seçin.
+4. **Oynatıcıya dön** ile filmi başlatabilirsiniz. Hazır satırlar taslak olarak açılır. İşlenen sürenin ötesine sararsanız o bölüm tamamlanana kadar altyazı görünmez. **Durdur** işlendiğinde biten bölümler korunur. Aynı filmi, modeli ve ses kanalını kullanıp **Üretime devam et** seçin.
+5. Bittiğinde **AI Altyazı → Son işlem süresi** o filmdeki son başarılı oturumu gösterir. Aynı menüde İngilizce ve Türkçe SRT dosyalarını ayrı ayrı dışa aktarabilirsiniz. Bildirimdeki durdurma isteği, çalışan ses bloğu tamamlanınca uygulanabilir.
+
+| Model | Kullanım |
+| --- | --- |
+| Small.en | V4.1’deki kalite ayarını ve çözümleme tekrarlarını korur. |
+| Base.en | Daha küçük bir konuşma modeli ve tek geçişli çözümleme kullanır. |
+| Tiny.en | En küçük seçenektir. Aksanlı veya gürültülü sahnelerde sözcük kaçırabilir. |
+| Otomatik | Yüklü modelleri dikkate alır. Normalde Base.en, düşük bellekli telefonda Tiny.en önceliklidir. |
+
+Üç seçenek de İngilizce ses içindir. Dosyalar cihazda ayrı tutulur. Model değiştirmek tamamlanmış altyazıyı silmez. Yarım İngilizce işinde farklı bir model veya ses seçilirse bölümler karışmasın diye İngilizce işlem baştan başlar. Daha önce bitmiş bir filmde yeniden üretmek isterseniz önce SRT’leri yedekleyin. AI menüsündeki silme işlemi o filmin iki AI altyazısını ve ara kayıtlarını siler.
+
+## İzlerken öğrenme
+
+- Dikey ekranda geri, oynat/duraklat ve ileri daima videonun altındadır. Kilitte taşıma düğmeleri de kapanır. Geri tuşuyla kilidi açın. Oynatırken diğer kontroller 3 saniye sonra gizlenir. Ekrana dokunun veya duraklatın. Tam ekranda görüntüye yer açmak için kontroller birlikte gizlenir.
+- **Döngü** cümle tekrarını açar ve kapatır. Etkin durumda durum satırı görünür. Uzun basarak A–B aralığını yönetebilirsiniz. **Önceki** ve **Sonraki** cümleler arasında geçer. Sarma sürelerini **⋮ → Video ve ses** altında seçin.
+- **Öğren → Dikte** ile cümleyi seçin, dinleyin ve yazın. Normal ve yavaş dinleme, doğru cevap, eksik ve farklı sözcükler bulunur. **Shadowing** için de cümleyi kendiniz seçin.
+- **Öğren → Akıllı altyazı** altında çift görünüm, 1,5 saniye gecikmeli Türkçe veya duraklatınca Türkçe seçeneklerinden birini seçin. Gecikmeden kısa satırlarda duraklatarak Türkçeyi görebilirsiniz.
+- Bir sözcüğe dokunun. Uygulama eşleşen kalıbı önerir. **Tek kelime** ile yalnızca seçtiğiniz sözcüğe dönün. Oklarla seçimi genişletebilirsiniz. Eşzamanlı karşı satır varsa o satır, yoksa cümlenin cihazdaki çevirisi gösterilir. Bağlam önerileri ve kalıplar yerel kurallara dayanır. Tüm deyimleri tanıması veya her anlamı doğru seçmesi beklenmemelidir.
+- İngilizce telaffuz 1× ve 0,7× hızlarda kullanılabilir. Diktedeki 0,75× seçeneği filmin sesini oynatır. Altyazı sırasını ve aralığını **⋮ → Altyazılar → Görünüm ve konum** altında düzenleyin.
+
+## Çevrimdışı kullanım
+
+Bir defa internet bağlantısıyla seçtiğiniz Whisper modelini ve ML Kit Türkçe çeviri modelini indirin. Gerekirse Android ses ayarlarında çevrimdışı İngilizce sesi yükleyin. Uçak moduna geçmeden önce her iki çeviri yönünü ve telaffuzu deneyin. Altyazı üretimi, çeviri ve yerel film oynatma cihazda yapılır. Paket film, APK, imza anahtarı veya model ağırlığı içermez.
+
+Yüksek sıcaklık veya şarja bağlı değilken %15 ve altı pil düzeyi üretimi bekletebilir. Bildirimlere izin verin. Üretim için uygulamayı zorla kapatmayın. Sistemin işlemi sonlandırması halinde aynı filmi yeniden açıp kayıttan devam edin. Zaman tahmini İngilizce aşaması içindir. Yeni bir oturum açmak önceki çalışma süresini son oturuma eklemez.
+
+## Derleme
+
+JDK 17, Gradle 8.9, Android SDK 35, NDK 27.2.12479018 ve CMake 3.22.1. Hedef ARM64, en düşük Android API 23. Proje sistemdeki Gradle’ı veya paketteki GitHub Actions ayarını kullanır. İlk derleme bağımlılıklar ve doğrulanan whisper.cpp 1.7.6 kaynak arşivi için internet gerektirir.
+
+```bash
+gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+```
+
+Test kapsamını ve cihaz kontrol listesini **V5-TEST.md** dosyasında bulabilirsiniz.
