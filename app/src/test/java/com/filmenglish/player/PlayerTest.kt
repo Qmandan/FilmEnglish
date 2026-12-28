@@ -209,4 +209,45 @@ class PlayerTest {
             }
         }
     }
+
+    @Test
+    fun screenshotShowsLocalMeaningFirst() {
+        withPlayer { a ->
+            val c = MainActivity.Cue(0L, 5000L, "Just like that?")
+            a.tracks =
+                listOf(
+                    MainActivity.Track("İngilizce", listOf(c)),
+                    MainActivity.Track("Türkçe", listOf(c.copy(text = "Bu kadar mı?"))),
+                )
+            a.selected = intArrayOf(0, 1)
+            a.player.play()
+            a.showWordCard(c.text, 0, 1)
+            shadowOf(Looper.getMainLooper()).idle()
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            assertTrue(dialog.isShowing)
+            assertFalse(a.player.playWhenReady)
+            fun texts(v: View): List<android.widget.TextView> {
+                if (v.visibility != View.VISIBLE) return emptyList()
+                if (v is ViewGroup)
+                    return (0 until v.childCount).flatMap { texts(v.getChildAt(it)) }
+                return listOfNotNull(v as? android.widget.TextView)
+            }
+            fun visible() = texts(dialog.window!!.decorView)
+            fun click(label: String) = visible().first { it.text.startsWith(label) }.performClick()
+            fun has(label: String) = visible().any { label in it.text.toString() }
+            assertTrue(has("gibi, bu şekilde"))
+            assertTrue(has("Öylece mi? / Bu kadar mı?"))
+            assertTrue(has("Edat"))
+            assertFalse(has("sevmek"))
+            click("Sözlük anlamları")
+            assertTrue(has("sevmek"))
+            click("Kalıp ·")
+            assertTrue(has("Kalıbın anlamı"))
+            click("Tek kelime")
+            assertTrue(has("gibi, bu şekilde"))
+            dialog.dismiss()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(a.player.playWhenReady)
+        }
+    }
 }

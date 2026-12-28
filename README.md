@@ -1,6 +1,23 @@
-# Film English 5.2
+# Film English 5.3
 
 Android telefondaki filmleri çift altyazıyla izlemek ve İngilizce çalışmak için tam kaynak paketi. V4.1 kelime çevirisi, otomatik gizleme ve dikey yerleşim düzeltmeleri bu sürüme dahildir. Önceki ZIP’leri sırayla yüklemeniz gerekmez.
+
+## V5.3 · Kelimeyi cümle içinde öğrenme
+
+İngilizce satırını EN, Türkçe satırını TR alanına seçin. Altyazıdaki sözcüğe dokunun. Çeviri kartı seçiminizi renkli gösterir.
+
+| Replik | like sözcüğünün kullanımı |
+| --- | --- |
+| Just like that? | Edat · gibi, bu şekilde. Kalıp olarak “Öylece mi? / Bu kadar mı?” |
+| I just like that song. | Fiil · sevmek, beğenmek |
+| He looks like you. | Edat · gibi. “looks like” benzemek anlamına gelir. |
+| I would like some tea. | Kibar istek · istemek |
+| I feel like sleeping. | Kalıp · canı … istemek |
+
+- **Kalıp** düğmesi bütün ifadeyi seçer. **Tek kelime** ile ilk seçime dönün. Dinleme düğmeleri seçiminizi seslendirir.
+- **Sözlük anlamları** bölümü, başka kullanımlar varsa bunları ayrı gösterir. Filmdeki Türkçe replik özgün haliyle kalır.
+- Kurallar öncelikle aynı cümleye bakar. Desteklenen bazı sözcüklerde karşı dildeki eşzamanlı satır ve en çok 2,5 saniye aralıklı komşu replikler de ipucu sağlar. Bu durumda **Olası anlam** etiketi görünür.
+- Güvenilir bir yerel eşleşme yoksa **Genel çeviri** altında ML Kit sonucu gösterilir. Sözcük türü ve bağlam çözümlemesi yerel sözlük ve kurallarla sınırlıdır. Tüm kelimeleri kapsamaz. İlk ML Kit dil paketi indirmesi dışında bu güncelleme ek model gerektirmez.
 
 ## V5.2 konuşma çalışmaları
 
@@ -24,19 +41,19 @@ Filmi açın, İngilizce ses ile İngilizce altyazıyı seçin. **Öğren → Sh
 
 ## Telefonda GitHub güncellemesi
 
-1. FilmEnglish-V5.2.zip dosyasını Android’in Download klasörüne indirin. Mevcut uygulamayı silmeyin. Önemli altyazıları önce SRT olarak dışa aktarın.
+1. FilmEnglish-V5.3.zip dosyasını Android’in Download klasörüne indirin. Mevcut uygulamayı silmeyin. Önemli altyazıları önce SRT olarak dışa aktarın.
 2. Termux’ta Git ve unzip kurulu olmalı. Gerekirse `pkg install git unzip` çalıştırın. İndirilenler klasörüne erişim yoksa `termux-setup-storage` ile izin verin.
 3. Aşağıdaki komutlar paketi geçici klasöre çıkarır. Betik varsayılan olarak `~/FilmEnglish` deposunda çalışır. Bu dizin yoksa Qmandan/FilmEnglish deposunu GitHub’dan klonlar. Yerel dosyalarınızı önce kontrol eder ve değişenleri Git’e ekler.
 
 ```bash
-ZIP=/sdcard/Download/FilmEnglish-V5.2.zip
+ZIP=/sdcard/Download/FilmEnglish-V5.3.zip
 D=$(mktemp -d) && unzip -q "$ZIP" -d "$D" && bash "$D/GUNCELLE.sh"
 ```
 
 4. Listelenen değişiklikleri kontrol edin. Betik başarıyla tamamlanınca GitHub’a göndermek için aşağıdaki komutu çalıştırın.
 
 ```bash
-cd ~/FilmEnglish && git commit -m "Film English V5.2" && git push origin HEAD
+cd ~/FilmEnglish && git commit -m "Film English V5.3" && git push origin HEAD
 ```
 
 Başka bir klasördeki mevcut depo için betiğin sonuna dizin yolunu ekleyin. GitHub’ın kullanıcı doğrulaması gerekebilir. Kaydedilmemiş değişiklik, farklı kaynak veya beklenmeyen dal varsa betik durur. Kendi değişikliklerinizi incelemek için `git status` ve `git diff` kullanın. Kayıtlarınızı silmeyin veya zorla göndermeyin.
@@ -47,7 +64,7 @@ Başka bir klasördeki mevcut depo için betiğin sonuna dizin yolunu ekleyin. G
 
 ### Bilgisayardan ya da boş depoya yükleme
 
-ZIP’i açın. Projenin kökünde `app`, `.github`, `build.gradle`, `settings.gradle` ve `gradle.properties` birlikte bulunmalı. Yeni depoda gizli `.github/workflows/android.yml` dosyasını da ekleyin. Mevcut FilmEnglish deposunda bu iş akışı korunur. Termux betiği kişisel README dosyasını ve GitHub iş akışını değiştirmez. Güncelleyici yalnızca uyumlu V4.1, V5.0 ve V5.1 depolarına yöneliktir.
+ZIP’i açın. Projenin kökünde `app`, `.github`, `build.gradle`, `settings.gradle` ve `gradle.properties` birlikte bulunmalı. Yeni depoda gizli `.github/workflows/android.yml` dosyasını da ekleyin. Mevcut FilmEnglish deposunda bu iş akışı korunur. Termux betiği kişisel README dosyasını ve GitHub iş akışını değiştirmez. Güncelleyici yalnızca uyumlu V4.1, V5.0, V5.1 ve V5.2 depolarına yöneliktir.
 
 ## İlk film
 

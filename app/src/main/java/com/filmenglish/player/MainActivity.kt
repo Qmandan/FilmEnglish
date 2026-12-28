@@ -595,7 +595,7 @@ class MainActivity : Activity() {
             },
             LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(12) },
         )
-        line("Film English 5.2", 12f, Color.LTGRAY)
+        line("Film English 5.3", 12f, Color.LTGRAY)
         root.addView(welcome, FrameLayout.LayoutParams(-1, -1))
     }
 
@@ -686,6 +686,13 @@ class MainActivity : Activity() {
             showControls(true)
             return
         }
+        showWordCard(source, i, hit, group)
+    }
+
+    internal fun showWordCard(source: String, i: Int, hit: Int, group: Boolean = false) {
+        if (wordDialog != null) return
+        val matches = StudyTools.token.findAll(source).toList()
+        if (hit !in matches.indices) return
         val resume = player.playWhenReady
         val gen = generation
         val sentence =
@@ -710,61 +717,121 @@ class MainActivity : Activity() {
                 setTextColor(0xffafc9c5.toInt())
                 setPadding(0, 0, 0, dp(12))
             }
-        val phraseMatch = StudyTools.phrase(source, hit)
-        val sense = StudyTools.sense(source, hit)
-        val hint = text("", 14f).apply { setTextColor(0xffffda8c.toInt()) }
-        listOf(selection, result, hint, contextLine, pairedLine).forEach { content.addView(it) }
+        val nearby =
+            ContextGloss.neighbours(tracks.getOrNull(selected[i])?.cues.orEmpty(), sentence)
+        val card = ContextGloss.resolve(source, hit, i == 0, nearby, paired?.text.orEmpty())
+        val phraseMatch = card.phrase
+        val heading =
+            text("", 12f).apply {
+                setTextColor(0xff9bafad.toInt())
+                setPadding(0, dp(8), 0, dp(2))
+            }
+        val hint =
+            text("", 14f).apply {
+                setTextColor(0xffffda8c.toInt())
+                setPadding(0, dp(4), 0, dp(4))
+            }
+        val idiom =
+            text("", 16f).apply {
+                background = surface(0xff17362f.toInt(), 12)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+        fun span(a: Int, b: Int) =
+            source.substring(matches[a].range.first, matches[b].range.last + 1)
+        if (phraseMatch != null) {
+            val end = matches[phraseMatch.last].range.last + 1
+            val punctuation =
+                source.getOrNull(end)?.takeIf { it == '?' || it == '!' }?.toString().orEmpty()
+            idiom.text =
+                "Kalıp  ·  " +
+                    span(phraseMatch.first, phraseMatch.last) +
+                    punctuation +
+                    "\n" +
+                    phraseMatch.meaning +
+                    if (card.explanation.isBlank()) "" else "\n\n" + card.explanation
+        }
+        listOf(selection, heading, result, hint, idiom, contextLine, pairedLine).forEach {
+            content.addView(it)
+        }
         var left = hit
         var right = hit
         var translated = ""
-        val settings =
-            com.google.mlkit.nl.translate.TranslatorOptions.Builder()
-                .setSourceLanguage(if (i == 0) "en" else "tr")
-                .setTargetLanguage(if (i == 0) "tr" else "en")
-                .build()
-        val client = com.google.mlkit.nl.translate.Translation.getClient(settings)
-        wordTranslator = client
         fun translate() {
-            val phrase = source.substring(matches[left].range.first, matches[right].range.last + 1)
-            val gloss =
+            val phrase = span(left, right)
+            val single = left == hit && right == hit
+            val exact =
+                phraseMatch != null && left == phraseMatch.first && right == phraseMatch.last
+            val reading = if (single) card.word else null
+            val gloss = if (exact) phraseMatch?.meaning else reading?.meaning
+            val explanation = if (exact) card.explanation else reading?.note.orEmpty()
+            heading.text =
                 when {
-                    phraseMatch != null && left == phraseMatch.first && right == phraseMatch.last ->
-                        phraseMatch.meaning
-                    left == hit && right == hit -> sense
-                    else -> null
+                    exact -> "Kalıbın anlamı"
+                    reading != null ->
+                        (if (reading.nearby) "Olası anlam" else "Bu cümlede") +
+                            "  ·  " +
+                            reading.type
+                    else -> "Genel çeviri · Bağlam belirsiz"
                 }
-            hint.text = if (gloss == null) "" else "Bağlam önerisi · $gloss"
-            hint.visibility = if (gloss != null) View.VISIBLE else View.GONE
+            idiom.visibility = if (single && phraseMatch != null) View.VISIBLE else View.GONE
+            hint.text = explanation
+            hint.visibility =
+                if (
+                    explanation.isBlank() ||
+                        idiom.visibility == View.VISIBLE && card.explanation == explanation
+                )
+                    View.GONE
+                else View.VISIBLE
             selection.text = phrase
-            translated = ""
-            result.text = "Çevriliyor…"
+            val marked = android.text.SpannableString(source)
+            marked.setSpan(
+                android.text.style.ForegroundColorSpan(0xff82edc4.toInt()),
+                matches[left].range.first,
+                matches[right].range.last + 1,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            contextLine.text = marked
+            translated = gloss.orEmpty()
+            result.text = gloss ?: "Çevriliyor…"
             val token = ++wordRequest
             fun current() = token == wordRequest && wordDialog != null && generation == gen
+            val needLine = paired == null && source != phrase && pairedLine.text.isBlank()
+            if (gloss != null && !needLine) return
+            val client =
+                wordTranslator
+                    ?: com.google.mlkit.nl.translate.Translation.getClient(
+                            com.google.mlkit.nl.translate.TranslatorOptions.Builder()
+                                .setSourceLanguage(if (i == 0) "en" else "tr")
+                                .setTargetLanguage(if (i == 0) "tr" else "en")
+                                .build()
+                        )
+                        .also { wordTranslator = it }
             client
                 .downloadModelIfNeeded(
                     com.google.mlkit.common.model.DownloadConditions.Builder().build()
                 )
                 .addOnSuccessListener {
                     if (current()) {
-                        client
-                            .translate(phrase)
-                            .addOnSuccessListener { value ->
-                                if (current()) {
-                                    translated = value
-                                    result.text = value
+                        if (gloss == null)
+                            client
+                                .translate(phrase)
+                                .addOnSuccessListener { value ->
+                                    if (current()) {
+                                        translated = value
+                                        result.text = value
+                                    }
                                 }
-                            }
-                            .addOnFailureListener {
-                                if (current()) result.text = "Çeviri yapılamadı"
-                            }
-                        if (paired == null && source != phrase)
+                                .addOnFailureListener {
+                                    if (current()) result.text = "Çeviri yapılamadı"
+                                }
+                        if (needLine)
                             client.translate(source).addOnSuccessListener { value ->
                                 if (current()) pairedLine.text = value
                             }
                     }
                 }
                 .addOnFailureListener {
-                    if (current())
+                    if (current() && gloss == null)
                         result.text = "Çeviri modeli için ilk indirmede internet gerekli."
                 }
         }
@@ -806,6 +873,22 @@ class MainActivity : Activity() {
         say.addButton("Dinle · 1×") { speakEnglish(target(), 1f) }
         say.addButton("Yavaş · 0,7×") { speakEnglish(target(), .7f) }
         content.addView(say)
+        if (card.alternatives.isNotEmpty()) {
+            val other =
+                text(card.alternatives, 14f).apply {
+                    setTextColor(0xffbcd0ce.toInt())
+                    setPadding(dp(8), dp(6), dp(8), dp(8))
+                    visibility = View.GONE
+                }
+            val toggle = button("Sözlük anlamları  ▾") {}
+            toggle.setOnClickListener {
+                val expand = other.visibility != View.VISIBLE
+                other.visibility = if (expand) View.VISIBLE else View.GONE
+                toggle.text = if (expand) "Sözlük anlamları  ▴" else "Sözlük anlamları  ▾"
+            }
+            content.addView(toggle)
+            content.addView(other)
+        }
         if (sentence != null)
             content.addView(
                 button("Cümleyle çalış") {
@@ -828,7 +911,7 @@ class MainActivity : Activity() {
         wordDialog = d
         d.setOnDismissListener { closeWord(resume, gen) }
         d.show()
-        if (phraseMatch != null) {
+        if (phraseMatch != null && (group || card.word == null)) {
             left = phraseMatch.first
             right = phraseMatch.last
         } else if (group && right < matches.lastIndex) right++
