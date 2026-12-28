@@ -11,13 +11,16 @@ import java.util.concurrent.Executors
 import kotlin.math.abs
 
 internal class VoiceGate {
+    val rhythm = Rhythm()
     var voiced = 0
     private var quiet = 0
     private var noise = 70
 
     fun accept(samples: ShortArray, n: Int): Boolean {
         val level = (0 until n).sumOf { abs(samples[it].toInt()) } / n
-        if (level > maxOf(130, noise * 3)) {
+        val active = level > maxOf(130, noise * 3)
+        rhythm.add(n, active)
+        if (active) {
             voiced += n
             quiet = 0
         } else {
@@ -46,11 +49,17 @@ internal class SpeechPractice(
     private val a: MainActivity,
     private val cues: List<Cue>,
     private var index: Int,
+    private val mode: Lesson = Lesson.NORMAL,
+    private val roles: Set<Int> = emptySet(),
     private val onClose: () -> Unit,
 ) {
     private val ui = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val model = ModelDownloader.modelFile(a)
+    private val originalVolume = a.player.volume
+    private val folder = PracticeTools.folder(a.uri.toString())
+    private var round = 0
+    private var replayData: ShortArray? = null
     private val before = a.player.playbackParameters.speed
     private var handle = 0L
     @Volatile private var epoch = 0
@@ -91,12 +100,24 @@ internal class SpeechPractice(
 
     private val own = a.button("Sesimi dinle") { listenBack() }
     private val pair = a.button("Art arda dinle") { original(1f, 2) }
+    private val dubbed = a.button("Kendi sesimle izle") { playDub() }
+    private val halt =
+        a.button("Duraklat") {
+            reset()
+            status.text = "Duraklatıldı · Devam etmek için tekrar başlat"
+        }
     private val dialog = AlertDialog.Builder(a, AlertDialog.THEME_DEVICE_DEFAULT_DARK).create()
 
     private fun refresh() {
-        phrase.text = if (hide.isChecked && !revealed) "Metin gizli" else cue.text
+        phrase.text =
+            when {
+                mode == Lesson.FADE && !revealed -> PracticeTools.prompt(cue.text, round)
+                hide.isChecked && !revealed -> "Metin gizli"
+                else -> cue.text
+            }
         own.isEnabled = pcm != null
         pair.isEnabled = pcm != null
+        dubbed.isEnabled = replayData != null
     }
 
     private fun row(vararg buttons: Button) =
@@ -122,7 +143,18 @@ internal class SpeechPractice(
             addView(status)
             addView(phrase)
             addView(report)
+            addView(
+                row(
+                    halt,
+                    a.button("Baştan") {
+                        round = 0
+                        attempts = 0
+                        begin()
+                    },
+                )
+            )
             addView(stop, LinearLayout.LayoutParams(-1, a.dp(48)))
+            if (mode == Lesson.DUB) addView(dubbed)
             addView(
                 row(
                     a.button("Dinle ve konuş") {
@@ -137,9 +169,11 @@ internal class SpeechPractice(
             )
             addView(row(a.button("Orijinal") { original(1f, 0) }, own, pair))
             addView(row(threshold, a.button("Sonraki") { next() }))
-            addView(hide)
-            addView(advance)
-            addView(retry)
+            if (mode != Lesson.FADE) addView(hide)
+            if (mode !in listOf(Lesson.ROLE, Lesson.FLOW, Lesson.DUB)) {
+                addView(advance)
+                addView(retry)
+            }
             addView(
                 a.text(
                     "Kelime eşleşmesi ölçülür. Kayıt yalnızca bu çalışma sırasında bellekte tutulur.",
@@ -147,12 +181,59 @@ internal class SpeechPractice(
                 )
             )
         }
-        dialog.setTitle("Shadowing · Konuş ve değerlendir")
-        dialog.setView(a.scrollContent(box))
+        dialog.setTitle(mode.title)
+        val scroll = a.scrollContent(box)
+        dialog.setView(scroll)
+        status.addTextChangedListener(
+            object : android.text.TextWatcher {
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    scroll.scrollTo(0, 0)
+                }
+
+                override fun beforeTextChanged(
+                    s: CharSequence?,
+                    start: Int,
+                    count: Int,
+                    after: Int,
+                ) {}
+
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            }
+        )
         dialog.setButton(AlertDialog.BUTTON_NEGATIVE, "Kapat") { _, _ -> }
         dialog.setOnDismissListener { release() }
         dialog.show()
-        original(1f, 1)
+        dialog.window?.apply {
+            setGravity(android.view.Gravity.BOTTOM)
+            setDimAmount(0f)
+        }
+        begin()
+    }
+
+    private fun compact(on: Boolean) {
+        val h = a.resources.displayMetrics.heightPixels
+        val height =
+            if (on) minOf(a.dp(250), (h * .60f).toInt())
+            else minOf(h, maxOf(a.dp(320), (h * .66f).toInt()))
+        dialog.window?.setLayout(-1, height)
+        if (on) a.showControls(false)
+    }
+
+    private fun begin() {
+        when {
+            mode != Lesson.ROLE -> original(1f, 1)
+            index !in roles -> original(1f, 3)
+            else -> {
+                reset()
+                report.text = ""
+                revealed = false
+                refresh()
+                a.player.seekTo((cue.start + a.offsets[0]).coerceAtLeast(0))
+                status.text = "Senin sıran · Hazırlan"
+                val id = epoch
+                ui.postDelayed({ record(id, 1f) }, 850)
+            }
+        }
     }
 
     private fun reset() {
@@ -160,6 +241,8 @@ internal class SpeechPractice(
         ui.removeCallbacksAndMessages(null)
         stop.visibility = View.GONE
         a.player.pause()
+        a.player.volume = originalVolume
+        if (!closed) compact(false)
         a.player.setPlaybackSpeed(before)
         track?.let {
             runCatching { it.stop() }
@@ -178,6 +261,7 @@ internal class SpeechPractice(
         closed = true
         reset()
         pcm = null
+        replayData = null
         worker.execute { if (handle != 0L) WhisperBridge.nativeClose(handle) }
         worker.shutdown()
         onClose()
@@ -192,13 +276,18 @@ internal class SpeechPractice(
         index++
         attempts = 0
         pcm = null
-        original(1f, 1)
+        replayData = null
+        round = 0
+        report.text = ""
+        begin()
     }
 
     private fun original(rate: Float, after: Int) {
         if (closed) return
         reset()
+        compact(true)
         if (after == 1) {
+            replayData = null
             report.text = ""
             pcm = null
         }
@@ -207,7 +296,12 @@ internal class SpeechPractice(
         val id = epoch
         val start = (cue.start + a.offsets[0] - 120).coerceAtLeast(0L)
         val end = (cue.end + a.offsets[0]).coerceAtLeast(start + 100L)
-        status.text = "${index+1} / ${cues.size} · Dinle"
+        status.text =
+            when {
+                mode == Lesson.FADE -> "Tur ${round+1} / 4 · Dinle"
+                mode == Lesson.ROLE && after == 3 -> "Diğer karakter · ${index+1} / ${cues.size}"
+                else -> "${index+1} / ${cues.size} · Dinle"
+            }
         val started = SystemClock.elapsedRealtime()
         a.player.setPlaybackSpeed(rate)
         a.player.seekTo(start)
@@ -235,8 +329,12 @@ internal class SpeechPractice(
                     a.player.setPlaybackSpeed(before)
                     when (after) {
                         1 -> ui.postDelayed({ record(id, rate) }, 250)
+                        3 -> ui.postDelayed({ next() }, 220)
                         2 -> ui.postDelayed({ listenBack() }, 280)
-                        else -> status.text = "Dinleme tamamlandı"
+                        else -> {
+                            compact(false)
+                            status.text = "Dinleme tamamlandı"
+                        }
                     }
                 }
             },
@@ -244,9 +342,53 @@ internal class SpeechPractice(
         )
     }
 
+    private fun playDub() {
+        val data = replayData ?: return
+        reset()
+        compact(true)
+        revealed = false
+        refresh()
+        status.text = "Dublajın oynatılıyor"
+        val id = epoch
+        a.player.volume = 0f
+        a.player.setPlaybackSpeed(1f)
+        a.player.seekTo((cue.start + a.offsets[0]).coerceAtLeast(0L))
+        a.player.play()
+        val deadline = SystemClock.elapsedRealtime() + 30000
+        var playing = false
+        ui.post(
+            object : Runnable {
+                override fun run() {
+                    if (id != epoch || closed) return
+                    if (
+                        a.player.playerError != null ||
+                            a.player.playbackState == Player.STATE_ENDED ||
+                            SystemClock.elapsedRealtime() > deadline
+                    ) {
+                        reset()
+                        status.text = "Dublaj bitti"
+                        return
+                    }
+                    if (!playing && a.player.isPlaying) {
+                        playing = true
+                        playSamples(data, true)
+                        if (id != epoch) return
+                    }
+                    if (playing && a.player.currentPosition >= cue.end + a.offsets[0])
+                        a.player.pause()
+                    ui.postDelayed(this, 35)
+                }
+            }
+        )
+    }
+
     private fun listenBack() {
         val data = pcm ?: return
         reset()
+        playSamples(data, false)
+    }
+
+    private fun playSamples(data: ShortArray, dub: Boolean) {
         try {
             val out =
                 AudioTrack.Builder()
@@ -262,14 +404,15 @@ internal class SpeechPractice(
                     .build()
             track = out
             check(out.write(data, 0, data.size) == data.size)
-            status.text = "Kendi kaydın"
+            status.text = if (dub) "Kendi sesinle sahne" else "Kendi kaydın"
             out.play()
             ui.postDelayed(
                 {
                     reset()
                     status.text = "Dinleme tamamlandı"
                 },
-                data.size / 16L + 150,
+                if (dub) maxOf(cue.end - cue.start, data.size / 16L) + 100
+                else data.size / 16L + 150,
             )
         } catch (_: Exception) {
             reset()
@@ -279,6 +422,7 @@ internal class SpeechPractice(
 
     private fun record(id: Int, rate: Float) {
         if (id != epoch || closed || !a.foreground) return
+        compact(false)
         status.text = "Mikrofon hazırlanıyor…"
         finishMic = false
         fun active() = !closed && epoch == id
@@ -319,6 +463,23 @@ internal class SpeechPractice(
                         "Mikrofon açılamadı."
                     }
                     post {
+                        if (mode == Lesson.DUB) {
+                            compact(true)
+                            a.player.volume = 0f
+                            a.player.setPlaybackSpeed(rate)
+                            a.player.seekTo((cue.start + a.offsets[0]).coerceAtLeast(0))
+                            a.player.play()
+                            ui.post(
+                                object : Runnable {
+                                    override fun run() {
+                                        if (!active() || stop.visibility != View.VISIBLE) return
+                                        if (a.player.currentPosition >= cue.end + a.offsets[0])
+                                            a.player.pause()
+                                        else ui.postDelayed(this, 35)
+                                    }
+                                }
+                            )
+                        }
                         status.text = "● Şimdi konuş · En fazla 25 sn"
                         stop.visibility = View.VISIBLE
                         stop.isEnabled = true
@@ -348,6 +509,14 @@ internal class SpeechPractice(
                 check(gate.voiced >= 1920) { "Ses algılanmadı. Tekrar dene." }
                 val data = samples.copyOf(used)
                 post {
+                    if (mode == Lesson.DUB) {
+                        a.player.pause()
+                        a.player.volume = originalVolume
+                        a.player.setPlaybackSpeed(before)
+                        compact(false)
+                        replayData =
+                            data.copyOfRange(maxOf(0, gate.rhythm.first - 800), gate.rhythm.end)
+                    }
                     pcm = data
                     refresh()
                     stop.visibility = View.GONE
@@ -367,17 +536,17 @@ internal class SpeechPractice(
                 check(StudyTools.token.containsMatchIn(heard)) {
                     "Konuşma çözülemedi. Yeniden dene."
                 }
-                post { evaluate(heard, rate) }
+                post { evaluate(heard, rate, gate.rhythm) }
             } catch (e: Throwable) {
                 post {
-                    stop.visibility = View.GONE
+                    reset()
                     status.text = e.message ?: "Ses değerlendirilemedi."
                 }
             }
         }
     }
 
-    private fun evaluate(heard: String, rate: Float) {
+    private fun evaluate(heard: String, rate: Float, rhythm: Rhythm) {
         val score = StudyTools.score(cue.text, heard)
         val ok =
             SpokenWords.passed(
@@ -385,6 +554,7 @@ internal class SpeechPractice(
                 goal,
                 score.missing.isNotEmpty() || score.extra.isNotEmpty(),
             )
+        PracticeTools.mark(a.prefs, folder, cue, ok)
         revealed = true
         refresh()
         status.text =
@@ -396,20 +566,49 @@ internal class SpeechPractice(
             if (score.extra.isNotEmpty())
                 append("Fazladan veya farklı · " + score.extra.joinToString(", ") + "\n")
         }
-        if (ok && advance.isChecked && index < cues.lastIndex) {
-            report.append("4 sn sonra sonraki cümle")
-            ui.postDelayed({ if (advance.isChecked) next() }, 4000)
-        } else if (!ok && retry.isChecked && attempts < 3) {
-            report.append("4 sn sonra tekrar")
-            ui.postDelayed(
-                {
-                    if (retry.isChecked) {
-                        attempts++
+        report.append(
+            rhythm.summary(StudyTools.token.findAll(heard).count(), cue.end - cue.start) + "\n"
+        )
+        if (!ok) report.append("Zorlandığım cümlelere eklendi\n")
+        if (mode == Lesson.DUB) {
+            ui.postDelayed({ playDub() }, 2200)
+            return
+        }
+        val action =
+            PracticeTools.nextAction(
+                mode,
+                ok,
+                round,
+                attempts,
+                advance.isChecked,
+                retry.isChecked,
+                index < cues.lastIndex,
+            )
+        if (action == "end") {
+            report.append("Çalışma tamamlandı")
+            return
+        }
+        if (action == "stop") {
+            return
+        }
+        report.append(if (action == "next") "Sonraki repliğe geçilecek" else "Tekrar başlayacak")
+        ui.postDelayed(
+            {
+                when (action) {
+                    "fade" -> {
+                        round++
                         original(rate, 1)
                     }
-                },
-                4000,
-            )
-        }
+                    "next" ->
+                        if (advance.isChecked || mode == Lesson.ROLE || mode == Lesson.FLOW) next()
+                    "retry" ->
+                        if (retry.isChecked) {
+                            attempts++
+                            original(rate, 1)
+                        }
+                }
+            },
+            if (mode == Lesson.FLOW || mode == Lesson.ROLE) 2000L else 4000L,
+        )
     }
 }

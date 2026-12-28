@@ -1,11 +1,22 @@
-# Film English 5.1
+# Film English 5.2
 
 Android telefondaki filmleri çift altyazıyla izlemek ve İngilizce çalışmak için tam kaynak paketi. V4.1 kelime çevirisi, otomatik gizleme ve dikey yerleşim düzeltmeleri bu sürüme dahildir. Önceki ZIP’leri sırayla yüklemeniz gerekmez.
 
-## V5.1 ile konuşma çalışması
+## V5.2 konuşma çalışmaları
+
+Filmi açın, İngilizce ses ile İngilizce altyazıyı seçin. **Öğren → Shadowing · Konuşma çalışmaları** menüsünden bir mod seçin. İlk kullanımda mikrofon izni istenir. Mikrofonla çalışmak için yüklü bir İngilizce Whisper modeli gerekir. Klasik Shadowing ayrı durur.
+
+- **Dublaj** — Orijinal repliği dinledikten sonra sessiz sahnede konuşun. Değerlendirmeden sonra sahne kendi sesinizle oynar. Tekrar izlemek için **Kendi sesimle izle** düğmesine dokunun. Filmin tüm sesi kısılır. Müzik ve efektleri ayırma, otomatik dudak eşleme veya kalıcı video çıktısı yoktur. Sesin başındaki sessizlik kırpılır. Konuşmanız uzun sürerse görüntü repliğin sonunda durabilir.
+- **Karşılıklı diyalog** — İlk satırı seçin. Buradan başlayan en fazla 16 uygun satırdan kendi repliklerinizi işaretleyin. Diğer replikleri film oynatır. Sizin sıranızda sahne durur ve mikrofon açılır. Başlangıçta her ikinci satır seçilidir. Seçim otomatik karakter tanımaya dayanmaz.
+- **Akıcılık** — Tüm sesli değerlendirmelerde konuşma süresi, dakikadaki tanınan kelime sayısı, en az 0,30 saniyelik iç duraklamaların sayısı ve toplam süresi gösterilir. Süre uyumu, daha kısa sürenin uzun süreye oranıdır. Karşılaştırma, altyazı zaman aralığını temel alır. Oyuncunun sesini ayrı ölçmez. Gürültü, satır zamanlaması ve tanıma hataları değerleri etkileyebilir.
+- **Kademeli altyazı** — Aynı replik dört turda çalışılır. Önce tüm metin, ardından az ve çok boşluk, son olarak metinsiz tekrar gelir. Her turda cevap değerlendirilir. Çok kısa repliklerde iki tur benzer görünebilir.
+- **Zorlandığım cümleler** — Hedef altındaki cümlelerin metin ve zaman bilgisi cihazda film başına saklanır. Aynı dosya ve altyazıyla tekrar açın. Başarı hedefine ulaştığınızda ilgili kayıt silinir. Sesiniz kaydedilmiş listeye eklenmez.
+- **Kesintisiz Shadowing** — Seçilen satırdan itibaren dinleme, konuşma ve değerlendirme döngüsü iki saniyelik sonuç arasıyla sonraki repliğe geçer. Düşük puan akışı durdurmaz. Ses duyulmazsa veya tanıma hata verirse tekrar başlatın. Duraklat düğmesi akışı keser. Baştan, seçili repliği yeniden başlatır.
+
+## Temel konuşma çalışması
 
 1. İngilizce ses ve EN kanalında İngilizce altyazı seçin. Mevcut Tiny.en, Base.en veya Small.en modelini kullanabilirsiniz. Konuşma çalışması sırasında başka bir altyazı üretimi çalışmamalı.
-2. **Öğren → Shadowing · Konuş ve değerlendir** seçeneğine dokunun. Mikrofon izni verin ve listeden bir cümle seçin. Arama kutusunu kullanabilirsiniz. Klasik sesli tekrar mikrofon gerektirmez.
+2. **Öğren → Shadowing · Konuşma çalışmaları → Konuş ve değerlendir** seçeneğine dokunun. Mikrofon izni verin ve listeden bir cümle seçin. Arama kutusunu kullanabilirsiniz. Klasik sesli tekrar mikrofon gerektirmez.
 3. Sahne bitince **Şimdi konuş** yazısını bekleyin. Yaklaşık bir saniyelik sessizlik kaydı bitirir. Kaydı elle de bitirebilirsiniz. Kayıt en çok 25 saniye sürer. Çalışma için 23 saniyeyi aşmayan satırlar seçilir.
 4. Algılanan metin, eksik ve farklı kelimelerle eşleşme puanını inceleyin. Söylenen kelimeler altyazıya göre karşılaştırılır. Konuşma tanıma hatası veya filmden farklı bir altyazı puanı etkileyebilir. Fonetik değerlendirme yapılmaz.
 5. **Sesimi dinle**, **Orijinal** ve **Art arda dinle** düğmelerini kullanın. **Yavaş çalış** filmi 0,75× hızda çalar. Hedef düğmesi %70, %80, %90 ve %100 arasında geçiş yapar. Varsayılan %80’dir. Metni gizleme, otomatik ilerleme ve en çok üç otomatik tekrar isteğe bağlıdır. Otomatik geçiş öncesi dört saniye beklenir.
@@ -13,19 +24,19 @@ Android telefondaki filmleri çift altyazıyla izlemek ve İngilizce çalışmak
 
 ## Telefonda GitHub güncellemesi
 
-1. FilmEnglish-V5.1.zip dosyasını Android’in Download klasörüne indirin. Mevcut uygulamayı silmeyin. Önemli altyazıları önce SRT olarak dışa aktarın.
+1. FilmEnglish-V5.2.zip dosyasını Android’in Download klasörüne indirin. Mevcut uygulamayı silmeyin. Önemli altyazıları önce SRT olarak dışa aktarın.
 2. Termux’ta Git ve unzip kurulu olmalı. Gerekirse `pkg install git unzip` çalıştırın. İndirilenler klasörüne erişim yoksa `termux-setup-storage` ile izin verin.
 3. Aşağıdaki komutlar paketi geçici klasöre çıkarır. Betik varsayılan olarak `~/FilmEnglish` deposunda çalışır. Bu dizin yoksa Qmandan/FilmEnglish deposunu GitHub’dan klonlar. Yerel dosyalarınızı önce kontrol eder ve değişenleri Git’e ekler.
 
 ```bash
-ZIP=/sdcard/Download/FilmEnglish-V5.1.zip
+ZIP=/sdcard/Download/FilmEnglish-V5.2.zip
 D=$(mktemp -d) && unzip -q "$ZIP" -d "$D" && bash "$D/GUNCELLE.sh"
 ```
 
 4. Listelenen değişiklikleri kontrol edin. Betik başarıyla tamamlanınca GitHub’a göndermek için aşağıdaki komutu çalıştırın.
 
 ```bash
-cd ~/FilmEnglish && git commit -m "Film English V5.1" && git push origin HEAD
+cd ~/FilmEnglish && git commit -m "Film English V5.2" && git push origin HEAD
 ```
 
 Başka bir klasördeki mevcut depo için betiğin sonuna dizin yolunu ekleyin. GitHub’ın kullanıcı doğrulaması gerekebilir. Kaydedilmemiş değişiklik, farklı kaynak veya beklenmeyen dal varsa betik durur. Kendi değişikliklerinizi incelemek için `git status` ve `git diff` kullanın. Kayıtlarınızı silmeyin veya zorla göndermeyin.
@@ -36,7 +47,7 @@ Başka bir klasördeki mevcut depo için betiğin sonuna dizin yolunu ekleyin. G
 
 ### Bilgisayardan ya da boş depoya yükleme
 
-ZIP’i açın. Projenin kökünde `app`, `.github`, `build.gradle`, `settings.gradle` ve `gradle.properties` birlikte bulunmalı. Yeni depoda gizli `.github/workflows/android.yml` dosyasını da ekleyin. Mevcut FilmEnglish deposunda bu iş akışı korunur. Termux betiği kişisel README dosyasını ve GitHub iş akışını değiştirmez. Güncelleyici yalnızca uyumlu V4.1 ve V5.0 depolarına yöneliktir.
+ZIP’i açın. Projenin kökünde `app`, `.github`, `build.gradle`, `settings.gradle` ve `gradle.properties` birlikte bulunmalı. Yeni depoda gizli `.github/workflows/android.yml` dosyasını da ekleyin. Mevcut FilmEnglish deposunda bu iş akışı korunur. Termux betiği kişisel README dosyasını ve GitHub iş akışını değiştirmez. Güncelleyici yalnızca uyumlu V4.1, V5.0 ve V5.1 depolarına yöneliktir.
 
 ## İlk film
 

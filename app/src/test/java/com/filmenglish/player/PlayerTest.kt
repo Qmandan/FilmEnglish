@@ -157,18 +157,56 @@ class PlayerTest {
             assertEquals(View.VISIBLE, a.centerBar.visibility)
         }
     }
-    @Test fun voiceDialogRestoresPlayer(){
-        withPlayer{a->
+
+    @Test
+    fun voiceDialogRestoresPlayer() {
+        withPlayer { a ->
             a.player.setPlaybackSpeed(.85f)
-            var closes=0
-            val session=SpeechPractice(a,listOf(MainActivity.Cue(100,500,"Hello")),0){closes++}
+            var closes = 0
+            val session =
+                SpeechPractice(a, listOf(MainActivity.Cue(100, 500, "Hello")), 0) { closes++ }
             session.show()
             assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing)
             session.close()
             shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(1,closes)
-            assertEquals(.85f,a.player.playbackParameters.speed,.001f)
+            assertEquals(1, closes)
+            assertEquals(.85f, a.player.playbackParameters.speed, .001f)
             assertFalse(a.player.playWhenReady)
+        }
+    }
+
+    @Test
+    fun difficultSentencesAreScopedAndRemoved() {
+        withPlayer { a ->
+            val one = PracticeTools.folder("movie1")
+            val two = PracticeTools.folder("movie2")
+            val c = MainActivity.Cue(100, 1000, "I like this.")
+            repeat(2) { PracticeTools.mark(a.prefs, one, c, false) }
+            assertEquals(setOf(PracticeTools.key(c)), a.prefs.getStringSet(one, emptySet()))
+            assertTrue(a.prefs.getStringSet(two, emptySet()).orEmpty().isEmpty())
+            PracticeTools.mark(a.prefs, one, c, true)
+            assertTrue(a.prefs.getStringSet(one, emptySet()).orEmpty().isEmpty())
+        }
+    }
+
+    @Test
+    fun roleTurnsAndCleanup() {
+        withPlayer { a ->
+            val cues =
+                listOf(MainActivity.Cue(100, 900, "Hello!"), MainActivity.Cue(1000, 1600, "Hi."))
+            for (m in Lesson.values()) {
+                a.player.volume = .65f
+                a.player.setPlaybackSpeed(.85f)
+                val practice = SpeechPractice(a, cues, 0, m, setOf(0)) {}
+                practice.show()
+                assertEquals(m != Lesson.ROLE, a.player.playWhenReady)
+                a.player.volume = 0f
+                practice.close()
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(.65f, a.player.volume, .001f)
+                assertEquals(.85f, a.player.playbackParameters.speed, .001f)
+                assertFalse(a.player.playWhenReady)
+            }
         }
     }
 }

@@ -595,7 +595,7 @@ class MainActivity : Activity() {
             },
             LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(12) },
         )
-        line("Film English 5.1", 12f, Color.LTGRAY)
+        line("Film English 5.2", 12f, Color.LTGRAY)
         root.addView(welcome, FrameLayout.LayoutParams(-1, -1))
     }
 
@@ -1470,7 +1470,7 @@ class MainActivity : Activity() {
         menuDialog(
             "İngilizce öğrenme",
             listOf(
-                "Shadowing · Konuş ve değerlendir",
+                "Shadowing · Konuşma çalışmaları",
                 "Shadowing · Sesli tekrar",
                 "Dikte · Dinle ve yaz",
                 "Akıllı altyazı",
@@ -1482,7 +1482,7 @@ class MainActivity : Activity() {
                 "Çalışmayı durdur",
             ),
             listOf(
-                { requestPractice() },
+                { practiceMenu() },
                 { chooseLearning(2) },
                 { chooseLearning(3) },
                 { smartDialog() },
@@ -2080,6 +2080,66 @@ class MainActivity : Activity() {
         Toast.makeText(this, value, Toast.LENGTH_LONG).show()
     }
 
+    private var lesson = Lesson.NORMAL
+
+    private fun practiceMenu() {
+        val modes = Lesson.values().toList()
+        menuDialog(
+            "Konuşma çalışması",
+            modes.map { it.title },
+            modes.map { m ->
+                {
+                    lesson = m
+                    requestPractice()
+                }
+            },
+        )
+    }
+
+    private fun beginPractice(lines: List<Cue>, pos: Int) {
+        fun launch(list: List<Cue>, start: Int, roles: Set<Int>) {
+            clearRepeat()
+            captions.forEach { it.visibility = View.INVISIBLE }
+            practice =
+                SpeechPractice(this, list, start, lesson, roles) {
+                        practice = null
+                        showControls(true)
+                    }
+                    .also { it.show() }
+        }
+        if (lesson != Lesson.ROLE) {
+            launch(lines, pos, emptySet())
+            return
+        }
+        val part = lines.drop(pos).take(16)
+        if (part.size < 2) {
+            notice("Diyalog için daha erken bir cümle seç.")
+            return
+        }
+        val selectedRoles = BooleanArray(part.size) { it % 2 == 1 }
+        val dialog =
+            AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                .setTitle("Senin repliklerini işaretle")
+                .setMultiChoiceItems(
+                    part.map { time(it.start) + "  " + it.text }.toTypedArray(),
+                    selectedRoles,
+                ) { _, i, checked ->
+                    selectedRoles[i] = checked
+                }
+                .setNegativeButton("Vazgeç", null)
+                .setPositiveButton("Başla", null)
+                .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val roles = part.indices.filter { selectedRoles[it] }.toSet()
+            if (roles.isEmpty() || roles.size == part.size)
+                notice("Kendin ve diğer karakter için en az birer replik bırak.")
+            else {
+                dialog.dismiss()
+                launch(part, 0, roles)
+            }
+        }
+    }
+
     private fun requestPractice() {
         if (AiWorkService.busy) {
             notice("Altyazı üretimi bitince tekrar dene.")
@@ -2120,11 +2180,24 @@ class MainActivity : Activity() {
     }
 
     fun chooseLearning(mode: Int) {
-        val cues =
+        val source =
             if (mode == 3 || mode == 4) tracks.getOrNull(selected[0])?.cues.orEmpty()
             else currentList()
+        val hard = mode == 4 && lesson == Lesson.HARD
+        val saved =
+            if (hard) prefs.getStringSet(PracticeTools.folder(uri.toString()), emptySet()).orEmpty()
+            else emptySet()
+        val cues =
+            if (mode == 4)
+                source.filter {
+                    PracticeTools.eligible(it) && (!hard || PracticeTools.key(it) in saved)
+                }
+            else source
         if (cues.isEmpty()) {
-            Toast.makeText(this, "Önce altyazı seçin", Toast.LENGTH_SHORT).show()
+            notice(
+                if (hard) "Bu film ve altyazıda kayıtlı zor cümle yok."
+                else "Uygun bir altyazı seçin."
+            )
             return
         }
         stopLearning()
@@ -2178,25 +2251,7 @@ class MainActivity : Activity() {
             val chosen = matches[i]
             d.dismiss()
             if (mode == 4) {
-                val lines =
-                    cues.filter {
-                        it.end - it.start in 1..23000L &&
-                            StudyTools.token.findAll(it.text).take(257).count() in 1..256
-                    }
-                val pos = lines.indexOf(chosen)
-                if (pos < 0) {
-                    notice("23 saniyeden kısa bir konuşma satırı seç.")
-                    return@setOnItemClickListener
-                }
-                clearRepeat()
-                captions.forEach { it.visibility = View.INVISIBLE }
-                val session =
-                    SpeechPractice(this, lines, pos) {
-                        practice = null
-                        showControls(true)
-                    }
-                practice = session
-                session.show()
+                beginPractice(cues, cues.indexOf(chosen))
             } else if (mode == 3) startDictation(chosen) else startLearning(mode, chosen)
         }
         refresh()
